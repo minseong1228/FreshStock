@@ -35,6 +35,8 @@
 /* FreshStock workspace: clear navigation and a task-first stock overview. */
 :root{--ink:#1c3328;--muted:#4d6555;--green:#245b41;--green-hover:#17422f;--paper:#fffefa;--wash:#e8f0e5;--line:#d7e0d5;background:#f3f5ee}
 ::selection{background:#cce3ca;color:#163c2b}
+.skip-link{position:fixed;z-index:100;top:8px;left:8px;padding:10px 16px;border-radius:6px;background:#fff;color:#17422f;font-weight:700;transform:translateY(-160%)}
+.skip-link:focus-visible{transform:translateY(0);outline:3px solid #28764b;outline-offset:2px}
 button,input,select{accent-color:var(--green)}
 input,select{caret-color:var(--green)}
 .app-shell::before{background:#fffefa;border-right:1px solid var(--line)}
@@ -66,6 +68,7 @@ input,select{caret-color:var(--green)}
 .attention-panel{padding:24px 26px;background:#fffefa;border:1px solid var(--line)}
 .section-heading h2,.panel h2{font-size:23px}
 .attention-row{min-height:78px}
+.attention-row span,.stock-info{min-width:0;overflow-wrap:anywhere}
 .attention-row b{font-size:17px}
 .attention-row em{background:#fff0d7;color:#704100;font-weight:700}
 .attention-row:hover{padding-left:8px;padding-right:8px}
@@ -116,4 +119,5 @@ input,select{caret-color:var(--green)}
 }
 @media(max-width:700px){.stock-card{grid-template-columns:1fr;gap:14px}.stock-card details{width:100%}}
 @media(max-width:600px){.app-sidebar{position:relative}.app-sidebar .nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible;padding:8px 12px;gap:4px}.app-sidebar .nav button{justify-content:center;min-width:0;white-space:normal;line-height:1.25;padding:8px 4px;font-size:13px}.overview p{display:none}}
+@media(max-width:360px){.app-sidebar .nav button{white-space:nowrap}.app-sidebar .nav .nav-icon{display:none}}
 @media(max-width:370px){.overview{padding:3px}.overview>div{padding:13px 6px}.overview>div+div{padding-left:8px}.overview strong{font-size:23px}.attention-panel{padding:16px}}
