@@ -31,3 +31,89 @@
 
 .typing-line{display:inline-block;white-space:nowrap;vertical-align:bottom}
 @media(prefers-reduced-motion:no-preference){.typing-first{animation:type-reveal 1.15s linear both}.typing-second{animation:type-reveal .8s linear 1.15s both}@keyframes type-reveal{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}}
+
+/* FreshStock workspace: clear navigation and a task-first stock overview. */
+:root{--ink:#1c3328;--muted:#4d6555;--green:#245b41;--green-hover:#17422f;--paper:#fffefa;--wash:#e8f0e5;--line:#d7e0d5;background:#f3f5ee}
+::selection{background:#cce3ca;color:#163c2b}
+button,input,select{accent-color:var(--green)}
+input,select{caret-color:var(--green)}
+.app-shell::before{background:#fffefa;border-right:1px solid var(--line)}
+.app-shell .top{border-color:var(--line)}
+.app-shell .logo{color:#183b2c}
+.app-shell .logo-accent{color:#397a55}
+.app-shell .logo-leaf{background:#245b41;color:#fff}
+.app-sidebar{color:var(--ink)}
+.sidebar-label{color:#526b59;padding-left:14px}
+.app-sidebar .nav{gap:6px}
+.app-sidebar .nav button{display:flex;align-items:center;gap:12px;color:#3d5546;min-height:50px;padding:11px 13px;font-size:15px}
+.app-sidebar .nav button:hover{background:#edf3e9;color:#173e30}
+.app-sidebar .nav button.selected{background:#245b41;color:#fff}
+.nav-icon{width:19px;height:19px;flex:none}
+.app-shell main{max-width:1180px}
+.dashboard{padding-top:44px}
+.dashboard-heading{min-height:205px;align-items:flex-end;padding:30px 34px;background:#1d5039;border-radius:14px;color:#fff}
+.dashboard-heading h1{font-size:clamp(34px,3.7vw,46px);color:#fff;margin-bottom:8px}
+.dashboard-heading p{color:#e2eee3}
+.dashboard-heading .primary{background:#fffefa;border-color:#fffefa;color:#204c36;min-height:50px}
+.dashboard-heading .primary:hover{background:#e3eee0;border-color:#e3eee0}
+.overview{margin:18px 0 44px;padding:4px 10px;background:#fffefa;border:1px solid var(--line);border-radius:12px}
+.overview>div{padding:19px 24px}
+.overview>div+div{border-color:var(--line);padding-left:24px}
+.overview span{font-size:15px;color:#415c4a}
+.overview strong{font-size:33px;color:#1d5039}
+.overview p{font-size:13px;color:#526a5b}
+.dashboard-grid{grid-template-columns:minmax(0,1.35fr) minmax(260px,.8fr);gap:42px}
+.attention-panel{padding:24px 26px;background:#fffefa;border:1px solid var(--line)}
+.section-heading h2,.panel h2{font-size:23px}
+.attention-row{min-height:78px}
+.attention-row b{font-size:17px}
+.attention-row em{background:#fff0d7;color:#704100;font-weight:700}
+.attention-row:hover{padding-left:8px;padding-right:8px}
+.home-links{border-top:1px solid var(--line)}
+.home-links button{min-height:79px;padding:14px 38px 14px 2px}
+.home-links button:hover{padding-left:10px}
+.stock-toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 16px}
+.stock-toolbar label{font-weight:700;font-size:15px}
+.stock-toolbar input{width:min(100%,320px);background:#fffefa}
+.stock-toolbar span{margin-left:auto;color:var(--muted);font-size:14px;font-weight:700}
+.stock-list{padding:0 24px}
+.stock-card{grid-template-columns:minmax(0,1fr) minmax(220px,.48fr);padding:24px 2px}
+.stock-card details{align-self:start}
+.stock-info h2{margin-bottom:9px;font-size:21px}
+.stock-info p b{color:#174b33;font-size:21px}
+.stock-info small{line-height:1.6}
+.stock-empty{padding:24px 0;color:var(--muted)}
+.panel{border-radius:12px;padding:30px}
+.use-panel{max-width:760px;gap:22px}
+.reservation-tabs{gap:6px;border-bottom:1px solid var(--line);padding-bottom:12px}
+.reservation-tabs button{min-height:48px;padding:10px 18px}
+.field-error{border:1px solid #d9aaa4}
+.app-shell button:focus-visible,.app-shell input:focus-visible,.app-shell select:focus-visible,.app-shell summary:focus-visible{outline:3px solid #28764b;outline-offset:3px}
+.app-sidebar .nav button.selected:focus-visible{outline-color:#153e2a}
+@media(max-width:1000px) and (min-width:801px){.app-shell{grid-template-columns:200px minmax(0,1fr)}.app-shell::before{width:200px}.app-shell main,.app-shell footer{width:calc(100% - 56px)}.dashboard-grid{gap:26px}}
+@media(max-width:800px){
+ .app-shell .top{background:#fffefa;border-bottom:1px solid var(--line)}
+ .app-sidebar{background:#fffefa;border-bottom:1px solid var(--line)}
+ .app-sidebar .nav{padding:8px 14px;gap:5px}
+ .app-sidebar .nav button{min-height:44px;padding:8px 12px;font-size:14px;gap:7px}
+ .nav-icon{width:17px;height:17px}
+ .dashboard{padding-top:22px}
+ .dashboard-heading{min-height:0;padding:25px 22px;gap:20px;align-items:stretch}
+ .dashboard-heading h1{font-size:32px}
+ .dashboard-heading .primary{align-self:flex-start}
+ .overview{margin:14px 0 30px;padding:3px 7px}
+ .overview>div{padding:14px 8px}
+ .overview>div+div{padding-left:10px}
+ .overview span{font-size:13px}
+ .overview strong{font-size:26px}
+ .dashboard-grid{gap:30px}
+ .attention-panel{padding:20px}
+ .stock-toolbar label{width:100%}
+ .stock-toolbar input{width:100%;flex:1 1 220px}
+ .stock-toolbar span{margin-left:0}
+ .stock-list{padding:0 16px}
+ .panel{padding:20px}
+}
+@media(max-width:700px){.stock-card{grid-template-columns:1fr;gap:14px}.stock-card details{width:100%}}
+@media(max-width:600px){.app-sidebar{position:relative}.app-sidebar .nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible;padding:8px 12px;gap:4px}.app-sidebar .nav button{justify-content:center;min-width:0;white-space:normal;line-height:1.25;padding:8px 4px;font-size:13px}.overview p{display:none}}
+@media(max-width:370px){.overview{padding:3px}.overview>div{padding:13px 6px}.overview>div+div{padding-left:8px}.overview strong{font-size:23px}.attention-panel{padding:16px}}
