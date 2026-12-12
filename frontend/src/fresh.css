@@ -193,3 +193,22 @@ input,select{caret-color:var(--green)}
  .app-shell table{font-size:16px}
  .app-shell th{font-size:15px;font-weight:700}
 }
+
+.fridge-cabinet{max-width:980px;padding:18px 22px;background:#e1e9dd;border:1px solid #bfcebd;border-radius:16px}
+.fridge-shelf{padding:20px 16px 24px;background:#f8faf4;border-radius:8px}
+.fridge-shelf+.fridge-shelf{margin-top:15px}
+.fridge-shelf-heading{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:15px}
+.fridge-shelf-heading h2{margin:0;font-size:22px;overflow-wrap:anywhere}
+.fridge-shelf-heading>span{flex:none;color:var(--muted);font-size:15px;font-weight:600}
+.fridge-lots{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:10px}
+.fridge-lot{display:flex;flex-direction:column;align-items:stretch;gap:8px;min-width:0;padding:16px;text-align:left;color:var(--ink);background:var(--paper);border:1px solid #ccd9ca;border-radius:8px}
+.fridge-lot:hover{border-color:var(--green);background:#f1f6ee}
+.fridge-lot-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.fridge-lot-top strong{font-size:18px;overflow-wrap:anywhere}
+.fridge-status{flex:none;padding:3px 7px;border-radius:4px;background:#e5f0e1;color:#245740;font-size:13px;font-weight:700}
+.fridge-status.status-expiring,.fridge-status.status-unknown,.fridge-status.status-expired{background:var(--warning-bg);color:var(--warning)}
+.fridge-amount{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+.fridge-expiry,.fridge-note{color:var(--muted);font-size:15px}
+.fridge-link{color:var(--green);font-size:14px;font-weight:700}
+.fridge-note{max-width:980px;margin:16px 0}
+@media(max-width:700px){.fridge-cabinet{padding:12px}.fridge-shelf{padding:16px 12px}.fridge-lots{grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))}.fridge-lot{padding:14px}}
