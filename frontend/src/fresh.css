@@ -171,4 +171,11 @@ input,select{caret-color:var(--green)}
  .alert-group .attention-row b,.home-links b{font-family:'Noto Sans KR',sans-serif;font-weight:700;font-size:19px}
  .alert-group .attention-row small,.home-links span{font-size:17px}
  .alert-group .attention-row em{font-size:15px}
+ .dashboard-heading p{font-family:'Noto Sans KR',sans-serif;font-size:17px;font-weight:500}
+ .dashboard-heading .primary{font-family:'Noto Sans KR',sans-serif;font-size:17px;font-weight:700;min-height:54px}
+ .overview span{font-family:'Noto Sans KR',sans-serif;font-size:17px;font-weight:600}
+ .overview small{font-family:'Noto Sans KR',sans-serif;font-size:15px;font-weight:600}
+ .overview p{font-family:'Noto Sans KR',sans-serif;font-size:15px;font-weight:500}
+ .dashboard-grid .section-heading p,.alert-group .attention-row small,.home-links span,.alert-empty,.alert-group h3 span{font-family:'Noto Sans KR',sans-serif;font-weight:500}
+ .alert-group .attention-row em{font-family:'Noto Sans KR',sans-serif;font-weight:600}
 }
