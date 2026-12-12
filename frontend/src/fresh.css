@@ -29,17 +29,22 @@
 @media(max-width:700px){.welcome::before{background:linear-gradient(0deg,rgba(6,19,12,.72),rgba(6,19,12,.16) 78%),linear-gradient(90deg,rgba(6,19,12,.35),transparent)}.welcome-copy h1{position:relative}.welcome-side p{color:#fff}}
 
 
-.outline-title{display:block;width:min(100%,650px);height:auto;overflow:visible;filter:drop-shadow(0 1px 5px rgba(0,0,0,.45))}
-.outline-title text{font-family:'Noto Sans KR','Malgun Gothic',sans-serif;font-size:78px;font-weight:700;letter-spacing:-2px;fill:none;stroke:#fff;stroke-width:1.8px;stroke-linejoin:round;paint-order:stroke;stroke-dasharray:none}
-@media(prefers-reduced-motion:no-preference){.outline-title text{stroke-dasharray:1000;stroke-dashoffset:1000;animation:outline-draw 2.2s ease-out forwards}.outline-title .outline-second{animation-delay:.35s}@keyframes outline-draw{to{stroke-dashoffset:0}}}
+.welcome-copy{flex:1 1 650px;min-width:0}
+.outline-title{display:block;width:100%;max-width:650px;height:auto;overflow:visible;filter:drop-shadow(0 1px 5px rgba(0,0,0,.45))}
+.outline-title text{font-family:'Noto Sans KR','Malgun Gothic',sans-serif;font-size:78px;font-weight:700;letter-spacing:-2px;fill:#fff;stroke:#fff;stroke-width:1.8px;stroke-linejoin:round;paint-order:stroke;stroke-dasharray:none}
+@media(prefers-reduced-motion:no-preference){.outline-title text{stroke-dasharray:1000;animation:outline-draw 3.8s ease-in-out both,outline-fill 3.8s ease-out both}.outline-title .outline-second{animation-delay:.45s}@keyframes outline-draw{from{stroke-dashoffset:1000}to{stroke-dashoffset:0}}@keyframes outline-fill{from{fill-opacity:.25}to{fill-opacity:1}}}
 
 /* A separate light header frames the photographic welcome screen. */
-.welcome-header{align-items:center;min-height:110px;background:#f8f8f3;color:#183c2e;border-bottom:1px solid #dfe5da}
-.welcome-brand,.welcome-nav button{color:#183c2e;text-shadow:none}
-.welcome-brand small{color:#526a5a}
-.welcome-brand-dot{color:#52866a}
+.welcome-header{align-items:center;min-height:94px;padding:20px clamp(24px,5vw,88px);background:#eef0e6;color:#203c2d;border-bottom:1px solid #d9e0d2}
+.welcome-brand,.welcome-nav button{color:#203c2d;text-shadow:none}
+.welcome-brand{font-size:26px;letter-spacing:-.03em;gap:5px}
+.welcome-brand small{color:#4e6453;font-size:12px}
+.welcome-nav{gap:clamp(20px,3vw,44px)}
+.welcome-nav button{font-size:15px}
 .welcome-header button:focus-visible{outline-color:#245740}
-@media(max-width:700px){.welcome-header{min-height:88px;padding:18px 20px}.welcome-nav{gap:12px}.welcome-nav button{color:#183c2e}}
+@media(max-width:700px){.welcome-header{min-height:82px;padding:16px 20px;gap:12px}.welcome-brand{font-size:23px}.welcome-nav{gap:12px}.welcome-nav button{color:#203c2d;font-size:13px}}
+@media(max-width:700px){.welcome-copy{flex:none}}
+@media(max-width:480px){.welcome-header{align-items:flex-start;flex-direction:column;gap:10px}.welcome-nav{width:100%;justify-content:space-between;gap:8px}.welcome-nav button{min-height:44px}}
 
 /* FreshStock workspace: clear navigation and a task-first stock overview. */
 :root{--ink:#1c3328;--muted:#4d6555;--green:#245b41;--green-hover:#17422f;--paper:#fffefa;--wash:#e8f0e5;--line:#d7e0d5;background:#f3f5ee}
