@@ -29,20 +29,21 @@
 @media(max-width:700px){.welcome::before{background:linear-gradient(0deg,rgba(6,19,12,.72),rgba(6,19,12,.16) 78%),linear-gradient(90deg,rgba(6,19,12,.35),transparent)}.welcome-copy h1{position:relative}.welcome-side p{color:#fff}}
 
 
-.welcome-copy{flex:1 1 650px;min-width:0}
-.outline-title{display:block;width:100%;max-width:650px;height:auto;overflow:visible;filter:drop-shadow(0 1px 5px rgba(0,0,0,.45))}
+.welcome-copy{flex:1 1 800px;min-width:0}
+.outline-title{display:block;width:100%;max-width:800px;height:auto;overflow:visible;filter:drop-shadow(0 1px 5px rgba(0,0,0,.45))}
 .outline-title text{font-family:'Noto Sans KR','Malgun Gothic',sans-serif;font-size:78px;font-weight:700;letter-spacing:-2px;fill:#fff;stroke:#fff;stroke-width:1.8px;stroke-linejoin:round;paint-order:stroke;stroke-dasharray:none}
 @media(prefers-reduced-motion:no-preference){.outline-title text{stroke-dasharray:1000;animation:outline-draw 3.8s ease-in-out both,outline-fill 3.8s ease-out both}.outline-title .outline-second{animation-delay:.45s}@keyframes outline-draw{from{stroke-dashoffset:1000}to{stroke-dashoffset:0}}@keyframes outline-fill{from{fill-opacity:.25}to{fill-opacity:1}}}
 
 /* A separate light header frames the photographic welcome screen. */
-.welcome-header{align-items:center;min-height:94px;padding:20px clamp(24px,5vw,88px);background:var(--paper);color:#203c2d;border-bottom:1px solid var(--line)}
-.welcome-brand,.welcome-nav button{color:#203c2d;text-shadow:none}
+.welcome-header{align-items:center;min-height:94px;padding:20px clamp(24px,5vw,88px);background:#193c2c;color:#fffefa;border-bottom:1px solid #476350}
+.welcome-brand,.welcome-nav button{color:#fffefa;text-shadow:none}
 .welcome-brand{font-size:26px;letter-spacing:-.03em;gap:5px}
-.welcome-brand small{color:#4e6453;font-size:12px}
+.welcome-brand small{color:#d7e6d8;font-size:12px}
+.welcome-eyebrow{font-size:14px;letter-spacing:.1em}
 .welcome-nav{gap:clamp(20px,3vw,44px)}
 .welcome-nav button{font-size:15px}
-.welcome-header button:focus-visible{outline-color:#245740}
-@media(max-width:700px){.welcome-header{min-height:82px;padding:16px 20px;gap:12px}.welcome-brand{font-size:23px}.welcome-nav{gap:12px}.welcome-nav button{color:#203c2d;font-size:13px}}
+.welcome-header button:focus-visible{outline-color:#fffefa}
+@media(max-width:700px){.welcome-header{min-height:82px;padding:16px 20px;gap:12px}.welcome-brand{font-size:23px}.welcome-nav{gap:12px}.welcome-nav button{color:#fffefa;font-size:13px}.welcome-eyebrow{font-size:12px;letter-spacing:.08em}}
 @media(max-width:700px){.welcome-copy{flex:none}}
 @media(max-width:480px){.welcome-header{align-items:flex-start;flex-direction:column;gap:10px}.welcome-nav{width:100%;justify-content:space-between;gap:8px}.welcome-nav button{min-height:44px}}
 
