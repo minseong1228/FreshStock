@@ -159,6 +159,10 @@ input,select{caret-color:var(--green)}
 #lot-management:focus,[id^='lot-']:focus{outline:3px solid var(--focus);outline-offset:3px}
 @media(max-width:700px){.slot-toggle{align-items:flex-start;padding:14px 8px}.slot-toggle b{overflow-wrap:anywhere}.slot-toggle small{line-height:1.5}.slot-detail{padding:12px}.alerts-groups{width:100%}}
 @media(min-width:701px){
+ .welcome-eyebrow{font-size:17px}
+ .welcome-primary{min-width:260px;min-height:72px;padding:18px 24px;font-family:'Noto Sans KR',sans-serif;font-size:21px;font-weight:700;gap:40px}
+ .welcome-primary span{font-size:24px}
+ .welcome-footer{font-size:14px}
  .welcome-nav button{min-height:48px;padding:10px 12px;border-radius:6px;font-family:'Noto Sans KR',sans-serif;font-size:17px;font-weight:700;transition:background-color .16s ease}
  .welcome-nav button:hover,.welcome-nav button:focus-visible{background:#315d46;text-decoration:none}
  .dashboard-grid .section-heading h2{font-size:27px}
