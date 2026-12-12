@@ -159,9 +159,11 @@ input,select{caret-color:var(--green)}
 #lot-management:focus,[id^='lot-']:focus{outline:3px solid var(--focus);outline-offset:3px}
 @media(max-width:700px){.slot-toggle{align-items:flex-start;padding:14px 8px}.slot-toggle b{overflow-wrap:anywhere}.slot-toggle small{line-height:1.5}.slot-detail{padding:12px}.alerts-groups{width:100%}}
 @media(min-width:701px){
- .welcome-eyebrow{font-size:17px}
- .welcome-primary{min-width:260px;min-height:72px;padding:18px 24px;font-family:'Noto Sans KR',sans-serif;font-size:21px;font-weight:700;gap:40px}
- .welcome-primary span{font-size:24px}
+ .welcome-copy{max-width:1100px;flex-basis:1100px}
+ .outline-title{max-width:1100px}
+ .welcome-eyebrow{font-size:clamp(17px,1.3vw,23px)}
+ .welcome-primary{width:min(100%,460px);min-height:120px;padding:28px 36px;font-family:'Noto Sans KR',sans-serif;font-size:clamp(22px,1.8vw,32px);font-weight:700;gap:40px}
+ .welcome-primary span{font-size:36px}
  .welcome-footer{font-size:14px}
  .welcome-nav button{min-height:48px;padding:10px 12px;border-radius:6px;font-family:'Noto Sans KR',sans-serif;font-size:17px;font-weight:700;transition:background-color .16s ease}
  .welcome-nav button:hover,.welcome-nav button:focus-visible{background:#315d46;text-decoration:none}
