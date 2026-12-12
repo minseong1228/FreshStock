@@ -100,6 +100,32 @@ def test_cancelling_expired_lot_discards_and_frees_slot():
         assert db.execute('SELECT stock FROM ingredients WHERE id=1').fetchone()[0]==150
         assert db.execute("SELECT count(*) FROM stock_movements WHERE reason='DISPOSE' AND reservation_id=%s",(result.json()['id'],)).fetchone()[0]==1
 
+def test_cancel_usage_discards_expired_allocation_only():
+    result=usage(150,'FIFO'); assert result.status_code==201
+    with psycopg.connect(URL) as db:
+        db.execute("UPDATE inventory_lots SET expires_on=(now() AT TIME ZONE 'Asia/Seoul')::date-1 WHERE id=1")
+    with TestClient(app) as c:
+        assert c.post(f"/api/usages/{result.json()['id']}/cancel").status_code==200
+        assert c.post(f"/api/usages/{result.json()['id']}/cancel").status_code==409
+    with psycopg.connect(URL) as db:
+        assert db.execute('SELECT stock FROM ingredients WHERE id=1').fetchone()[0]==100
+        assert db.execute('SELECT remaining FROM inventory_lots WHERE id=1').fetchone()[0]==0
+        assert db.execute('SELECT remaining FROM inventory_lots WHERE id=2').fetchone()[0]==100
+        assert db.execute("SELECT delta FROM stock_movements WHERE reason='DISPOSE' AND usage_id=%s",(result.json()['id'],)).fetchone()[0]==-100
+
+def test_alert_lots_and_slot_details():
+    with psycopg.connect(URL) as db:
+        db.execute("UPDATE inventory_lots SET expires_on=(now() AT TIME ZONE 'Asia/Seoul')::date WHERE id=1")
+    with TestClient(app) as c:
+        alerts=c.get('/api/alerts').json()
+        assert [(a['lot_id'],a['urgency']) for a in alerts]==[(1,'TODAY'),(2,'SOON')]
+    slot=make_slot(); result=reserve(slot,50); assert result.status_code==201
+    with TestClient(app) as c:
+        entries=c.get(f'/api/slots/{slot}/reservations').json()
+        assert len(entries)==1 and entries[0]['name']=='상추' and float(entries[0]['amount'])==50
+        assert c.post(f"/api/reservations/{result.json()['id']}/cancel").status_code==200
+        assert c.get(f'/api/slots/{slot}/reservations').json()==[]
+
 def test_slots_do_not_overlap_and_capacity_cannot_drop_below_reservations():
     from datetime import datetime,timedelta,timezone
     slot=make_slot(2)

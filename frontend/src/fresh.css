@@ -135,3 +135,19 @@ input,select{caret-color:var(--green)}
 @media(max-width:600px){.app-sidebar{position:relative}.app-sidebar .nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible;padding:8px 12px;gap:4px}.app-sidebar .nav button{justify-content:center;min-width:0;white-space:normal;line-height:1.25;padding:8px 4px;font-size:13px}.overview p{display:none}}
 @media(max-width:360px){.app-sidebar .nav button{white-space:nowrap}.app-sidebar .nav .nav-icon{display:none}}
 @media(max-width:370px){.overview{padding:3px}.overview>div{padding:13px 6px}.overview>div+div{padding-left:8px}.overview strong{font-size:23px}.attention-panel{padding:16px}}
+
+.alerts-groups{min-width:0}.alert-group{margin:0 0 26px;border-top:1px solid var(--line)}
+.alert-group h3{display:flex;justify-content:space-between;align-items:center;margin:0;padding:16px 2px 8px;font-size:18px}
+.alert-group h3 span{color:var(--muted);font-family:'Gowun Dodum',sans-serif;font-size:14px}
+.alert-empty{margin:0;padding:12px 2px;color:var(--muted)}
+.alert-group .attention-row{padding-left:8px;padding-right:8px}
+.slot-overview{max-width:900px;margin:26px 0 40px}
+.slot-item{border-top:1px solid var(--line)}.slot-item:last-child{border-bottom:1px solid var(--line)}
+.slot-toggle{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;min-height:88px;padding:16px;border:0;background:transparent;color:var(--ink);text-align:left}
+.slot-toggle:hover,.slot-toggle[aria-expanded=true]{background:var(--wash)}.slot-toggle>span{display:grid;gap:5px;min-width:0}.slot-toggle small{color:var(--muted);font-size:14px}
+.slot-toggle em{flex:none;padding:5px 10px;border-radius:6px;font-size:13px;font-style:normal;font-weight:700}
+.slot-open{background:#e2f0df;color:#245740}.slot-full{background:#f4e6d6;color:#704100}
+.slot-detail{padding:12px 16px 18px;background:var(--paper)}.slot-detail p{margin:0;color:var(--muted)}
+.slot-detail-row{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-bottom:1px solid var(--line)}
+#lot-management:focus,[id^='lot-']:focus{outline:3px solid var(--focus);outline-offset:3px}
+@media(max-width:700px){.slot-toggle{align-items:flex-start;padding:14px 8px}.slot-toggle b{overflow-wrap:anywhere}.slot-toggle small{line-height:1.5}.slot-detail{padding:12px}.alerts-groups{width:100%}}

@@ -84,6 +84,13 @@ def list_slots():
     with connect() as db:
         return db.execute('SELECT *, capacity-reserved AS available FROM pickup_slots ORDER BY starts_at').fetchall()
 
+@app.get('/api/slots/{slot_id}/reservations')
+def slot_reservations(slot_id: int):
+    with connect() as db:
+        if not db.execute('SELECT id FROM pickup_slots WHERE id=%s', (slot_id,)).fetchone():
+            raise HTTPException(404, '시간대가 없습니다.')
+        return db.execute("SELECT r.id,r.amount,r.policy,r.note,i.name,i.unit FROM reservations r JOIN ingredients i ON i.id=r.ingredient_id WHERE r.slot_id=%s AND r.status='CONFIRMED' ORDER BY r.created_at,r.id", (slot_id,)).fetchall()
+
 @app.post('/api/slots', status_code=201)
 def create_slot(data: SlotIn):
     if data.starts_at.utcoffset() is None or data.ends_at.utcoffset() is None: raise HTTPException(422,'시간대가 포함된 시각을 입력해 주세요.')
@@ -201,11 +208,15 @@ def cancel_usage(usage_id: int):
         if not usage: raise HTTPException(404,'사용 내역이 없습니다.')
         if usage['status'] != 'CONFIRMED': raise HTTPException(409,'이미 취소된 사용 내역입니다.')
         db.execute('SELECT id FROM ingredients WHERE id=%s FOR UPDATE',(usage['ingredient_id'],))
-        lots = db.execute('SELECT a.lot_id,a.amount FROM usage_lot_allocations a JOIN inventory_lots l ON l.id=a.lot_id WHERE a.usage_id=%s ORDER BY l.id FOR UPDATE OF l',(usage_id,)).fetchall()
+        lots = db.execute('SELECT a.lot_id,a.amount,l.expires_on FROM usage_lot_allocations a JOIN inventory_lots l ON l.id=a.lot_id WHERE a.usage_id=%s ORDER BY l.id FOR UPDATE OF l',(usage_id,)).fetchall()
+        today=datetime.now(ZoneInfo('Asia/Seoul')).date()
         for lot in lots:
-            db.execute('UPDATE inventory_lots SET remaining=remaining+%s WHERE id=%s',(lot['amount'],lot['lot_id']))
             db.execute("INSERT INTO stock_movements(ingredient_id,lot_id,usage_id,delta,reason) VALUES (%s,%s,%s,%s,'USE_CANCEL')",(usage['ingredient_id'],lot['lot_id'],usage_id,lot['amount']))
-        db.execute('UPDATE ingredients SET stock=stock+%s WHERE id=%s',(usage['amount'],usage['ingredient_id']))
+            if lot['expires_on'] is None or lot['expires_on'] < today:
+                db.execute("INSERT INTO stock_movements(ingredient_id,lot_id,usage_id,delta,reason) VALUES (%s,%s,%s,%s,'DISPOSE')",(usage['ingredient_id'],lot['lot_id'],usage_id,-lot['amount']))
+            else:
+                db.execute('UPDATE inventory_lots SET remaining=remaining+%s WHERE id=%s',(lot['amount'],lot['lot_id']))
+                db.execute('UPDATE ingredients SET stock=stock+%s WHERE id=%s',(lot['amount'],usage['ingredient_id']))
         return db.execute("UPDATE stock_usages SET status='CANCELLED',cancelled_at=now() WHERE id=%s RETURNING *",(usage_id,)).fetchone()
 
 @app.post('/api/ingredients', status_code=201)
@@ -220,6 +231,12 @@ def ingredients():
     dispose_expired()
     with connect() as db:
         return db.execute("""SELECT i.*, COALESCE(SUM(l.remaining) FILTER (WHERE l.expires_on >= (now() AT TIME ZONE 'Asia/Seoul')::date),0) usable_stock, COALESCE(SUM(l.remaining) FILTER (WHERE l.expires_on IS NULL),0) unknown_stock, COALESCE(SUM(l.remaining) FILTER (WHERE l.expires_on < (now() AT TIME ZONE 'Asia/Seoul')::date),0) expired_stock, COALESCE(SUM(l.remaining) FILTER (WHERE l.expires_on BETWEEN (now() AT TIME ZONE 'Asia/Seoul')::date AND (now() AT TIME ZONE 'Asia/Seoul')::date+3),0) expiring_stock, (COALESCE(SUM(l.remaining) FILTER (WHERE l.expires_on >= (now() AT TIME ZONE 'Asia/Seoul')::date),0) <= i.threshold) AS low FROM ingredients i LEFT JOIN inventory_lots l ON l.ingredient_id=i.id GROUP BY i.id ORDER BY i.id""").fetchall()
+
+@app.get('/api/alerts')
+def alerts():
+    dispose_expired()
+    with connect() as db:
+        return db.execute("""SELECT l.id AS lot_id,l.ingredient_id,i.name,i.unit,l.remaining,l.expires_on,l.location,CASE WHEN l.expires_on=(now() AT TIME ZONE 'Asia/Seoul')::date THEN 'TODAY' ELSE 'SOON' END AS urgency FROM inventory_lots l JOIN ingredients i ON i.id=l.ingredient_id WHERE l.remaining>0 AND l.expires_on BETWEEN (now() AT TIME ZONE 'Asia/Seoul')::date AND (now() AT TIME ZONE 'Asia/Seoul')::date+3 ORDER BY l.expires_on,l.id""").fetchall()
 
 @app.get('/api/ingredients/{ingredient_id}/lots')
 def lots(ingredient_id:int):
