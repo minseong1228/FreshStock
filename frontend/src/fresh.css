@@ -158,3 +158,13 @@ input,select{caret-color:var(--green)}
 .slot-detail-row{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-bottom:1px solid var(--line)}
 #lot-management:focus,[id^='lot-']:focus{outline:3px solid var(--focus);outline-offset:3px}
 @media(max-width:700px){.slot-toggle{align-items:flex-start;padding:14px 8px}.slot-toggle b{overflow-wrap:anywhere}.slot-toggle small{line-height:1.5}.slot-detail{padding:12px}.alerts-groups{width:100%}}
+@media(min-width:701px){
+ .welcome-nav button{min-height:48px;padding:10px 12px;border-radius:6px;font-family:'Noto Sans KR',sans-serif;font-size:17px;font-weight:700;transition:background-color .16s ease}
+ .welcome-nav button:hover,.welcome-nav button:focus-visible{background:#315d46;text-decoration:none}
+ .dashboard-grid .section-heading h2{font-size:27px}
+ .dashboard-grid .section-heading p{font-size:17px}
+ .alert-group h3{font-size:22px}
+ .alert-group .attention-row b,.home-links b{font-family:'Noto Sans KR',sans-serif;font-weight:700;font-size:19px}
+ .alert-group .attention-row small,.home-links span{font-size:17px}
+ .alert-group .attention-row em{font-size:15px}
+}
