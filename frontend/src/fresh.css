@@ -181,3 +181,15 @@ input,select{caret-color:var(--green)}
  .dashboard-grid .section-heading p,.alert-group .attention-row small,.home-links span,.alert-empty,.alert-group h3 span{font-family:'Noto Sans KR',sans-serif;font-weight:500}
  .alert-group .attention-row em{font-family:'Noto Sans KR',sans-serif;font-weight:600}
 }
+@media(min-width:801px){
+ .app-shell main,.app-shell footer{font-family:'Noto Sans KR',sans-serif;font-size:16px;font-weight:500}
+ .app-sidebar .sidebar-label{font-family:'Noto Sans KR',sans-serif;font-size:15px;font-weight:600}
+ .app-sidebar .nav button{font-family:'Noto Sans KR',sans-serif;font-size:17px;font-weight:600}
+ .title p,.section-heading p,.hint,.stock-info small,.policy small,.slot-toggle small{font-size:16px;font-weight:500}
+ .stock-toolbar label,.stock-toolbar span,.panel label,.form-grid label,.use-panel>label,.use-panel legend{font-size:16px;font-weight:600}
+ .stock-info p,.stock-info p b,.slot-toggle b{font-size:17px}
+ .badge,.slot-toggle em,.policy button.active::after{font-family:'Noto Sans KR',sans-serif;font-size:14px;font-weight:600}
+ .reservation-tabs button,.app-shell main input,.app-shell main select,.app-shell main summary,.app-shell main .primary{font-family:'Noto Sans KR',sans-serif;font-size:16px;font-weight:600}
+ .app-shell table{font-size:16px}
+ .app-shell th{font-size:15px;font-weight:700}
+}
