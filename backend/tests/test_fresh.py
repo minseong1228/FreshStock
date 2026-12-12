@@ -17,6 +17,18 @@ def setup():
         db.execute("INSERT INTO inventory_lots(ingredient_id,received_at,expires_on,location,initial_amount,remaining) VALUES (1,now()-interval '2 days',(now() AT TIME ZONE 'Asia/Seoul')::date+20,'냉장고',100,100),(1,now()-interval '1 day',(now() AT TIME ZONE 'Asia/Seoul')::date+2,'냉장고',100,100)")
 def usage(amount=70,policy='FIFO',key=None):
     with TestClient(app) as c: return c.post('/api/usages',headers={'Idempotency-Key':str(key or uuid4())},json={'ingredient_id':1,'amount':amount,'policy':policy})
+def test_storage_lots_returns_only_remaining_lots():
+    with psycopg.connect(URL) as db:
+        db.execute("UPDATE inventory_lots SET remaining=0 WHERE id=1")
+        db.execute("UPDATE ingredients SET stock=100 WHERE id=1")
+    with TestClient(app) as c:
+        response=c.get('/api/storage/lots')
+        assert response.status_code==200
+        result=response.json()
+        assert len(result)==1
+        assert result[0]['id']==2 and result[0]['name']=='상추'
+        assert result[0]['location']=='냉장고' and result[0]['status']=='EXPIRING'
+
 def test_fifo_fefo():
     a,b=usage(30,'FIFO'),usage(30,'FEFO'); assert a.status_code==b.status_code==201
     with psycopg.connect(URL) as db:

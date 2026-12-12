@@ -238,6 +238,18 @@ def alerts():
     with connect() as db:
         return db.execute("""SELECT l.id AS lot_id,l.ingredient_id,i.name,i.unit,l.remaining,l.expires_on,l.location,CASE WHEN l.expires_on=(now() AT TIME ZONE 'Asia/Seoul')::date THEN 'TODAY' ELSE 'SOON' END AS urgency FROM inventory_lots l JOIN ingredients i ON i.id=l.ingredient_id WHERE l.remaining>0 AND l.expires_on BETWEEN (now() AT TIME ZONE 'Asia/Seoul')::date AND (now() AT TIME ZONE 'Asia/Seoul')::date+3 ORDER BY l.expires_on,l.id""").fetchall()
 
+@app.get('/api/storage/lots')
+def storage_lots():
+    dispose_expired()
+    with connect() as db:
+        return db.execute("""SELECT l.id,l.ingredient_id,l.location,l.remaining,l.expires_on,
+            i.name,i.unit,CASE WHEN l.expires_on IS NULL THEN 'UNKNOWN'
+            WHEN l.expires_on < (now() AT TIME ZONE 'Asia/Seoul')::date THEN 'EXPIRED'
+            WHEN l.expires_on <= (now() AT TIME ZONE 'Asia/Seoul')::date+3 THEN 'EXPIRING'
+            ELSE 'AVAILABLE' END AS status
+            FROM inventory_lots l JOIN ingredients i ON i.id=l.ingredient_id
+            WHERE l.remaining > 0 ORDER BY l.location,l.expires_on NULLS LAST,l.id""").fetchall()
+
 @app.get('/api/ingredients/{ingredient_id}/lots')
 def lots(ingredient_id:int):
     dispose_expired()
