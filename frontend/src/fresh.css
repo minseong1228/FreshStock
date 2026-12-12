@@ -35,7 +35,7 @@
 @media(prefers-reduced-motion:no-preference){.outline-title text{stroke-dasharray:1000;animation:outline-draw 3.8s ease-in-out both,outline-fill 3.8s ease-out both}.outline-title .outline-second{animation-delay:.45s}@keyframes outline-draw{from{stroke-dashoffset:1000}to{stroke-dashoffset:0}}@keyframes outline-fill{from{fill-opacity:.25}to{fill-opacity:1}}}
 
 /* A separate light header frames the photographic welcome screen. */
-.welcome-header{align-items:center;min-height:94px;padding:20px clamp(24px,5vw,88px);background:#eef0e6;color:#203c2d;border-bottom:1px solid #d9e0d2}
+.welcome-header{align-items:center;min-height:94px;padding:20px clamp(24px,5vw,88px);background:var(--paper);color:#203c2d;border-bottom:1px solid var(--line)}
 .welcome-brand,.welcome-nav button{color:#203c2d;text-shadow:none}
 .welcome-brand{font-size:26px;letter-spacing:-.03em;gap:5px}
 .welcome-brand small{color:#4e6453;font-size:12px}
