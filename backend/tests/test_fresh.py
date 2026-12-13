@@ -18,6 +18,32 @@ def setup():
         db.execute("INSERT INTO inventory_lots(ingredient_id,received_at,expires_on,location,initial_amount,remaining) VALUES (1,now()-interval '2 days',(now() AT TIME ZONE 'Asia/Seoul')::date+20,'냉장고',100,100),(1,now()-interval '1 day',(now() AT TIME ZONE 'Asia/Seoul')::date+2,'냉장고',100,100)")
 def usage(amount=70,policy='FIFO',key=None):
     with TestClient(app) as c: return c.post('/api/usages',headers={'Idempotency-Key':str(key or uuid4())},json={'ingredient_id':1,'amount':amount,'policy':policy})
+def test_ai_search_missing_key_is_explicit(monkeypatch):
+    monkeypatch.delenv('GEMINI_API_KEY',raising=False)
+    with TestClient(app) as c:
+        assert c.post('/api/search/interpret',json={'query':'상추'}).status_code==503
+
+def test_ai_search_validates_model_response(monkeypatch):
+    import json
+    import fresh_main
+    monkeypatch.setenv('GEMINI_API_KEY','test-key')
+    fresh_main.gemini_requests.clear()
+    result={'ingredient_ids':[1],'location':'냉장고','low_only':False,'expiring_only':True,'no_match':False}
+    class FakeResponse:
+        def raise_for_status(self): pass
+        def json(self): return {'candidates':[{'content':{'parts':[{'text':json.dumps(result)}]}}]}
+    class FakeClient:
+        def __init__(self,**kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self,*args): pass
+        async def post(self,*args,**kwargs): return FakeResponse()
+    monkeypatch.setattr(fresh_main.httpx,'AsyncClient',FakeClient)
+    with TestClient(app) as c:
+        response=c.post('/api/search/interpret',json={'query':'냉장고의 임박 상추'})
+        assert response.status_code==200 and response.json()==result
+        result['ingredient_ids']=[999]
+        assert c.post('/api/search/interpret',json={'query':'다른 재료'}).status_code==503
+
 def test_storage_lots_returns_only_remaining_lots():
     with psycopg.connect(URL) as db:
         db.execute("UPDATE inventory_lots SET remaining=0 WHERE id=1")
