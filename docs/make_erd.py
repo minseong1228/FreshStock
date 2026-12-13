@@ -22,6 +22,11 @@ def box(x,y,width,title,lines):
     for i,line in enumerate(lines): c.drawString(x+6,y-36-13*i,line)
 
 title('FreshStock ERD - 현재 스키마 (핵심)', 'PK: 기본키 / FK: 외래키. 관계는 하단에 명시. 보관 위치는 문자열이며 FK가 아님.')
+c.setStrokeColorRGB(.35,.45,.38); c.setLineWidth(1)
+# Connect the core parent-child relationships. Other optional references are listed below.
+for x1,y1,x2,y2 in [(273,h-105,310,h-105),(273,h-120,290,h-120),(290,h-120,290,h-240),(290,h-240,310,h-240),(560,h-110,600,h-110),(435,h-300,435,h-390)]:
+    c.line(x1,y1,x2,y2)
+c.setFont('Malgun',8); c.drawString(278,h-100,'1'); c.drawString(301,h-100,'N'); c.drawString(442,h-375,'N')
 boxes=[
  (28,h-70,245,'ingredients',['PK id','name UNIQUE, unit','stock, threshold, unit_revision']),
  (28,h-180,245,'storage_locations',['PK id','name UNIQUE']),
@@ -38,6 +43,8 @@ for i,line in enumerate(['관계: ingredients 1 : N inventory_lots / stock_usage
  'stock_movements의 lot, usage, reservation 참조는 선택적이며 그 외 FK는 필수다.']): c.drawString(28,100-16*i,line)
 c.showPage()
 title('FreshStock ERD - 호환용 예약 테이블', '예약 화면은 제거됨. 이 테이블과 관련 API는 현재 스키마에 남아 있음.')
+c.setStrokeColorRGB(.35,.45,.38); c.line(283,h-120,325,h-120); c.line(595,h-120,635,h-120)
+c.setFont('Malgun',8); c.drawString(288,h-115,'1'); c.drawString(315,h-115,'N'); c.drawString(600,h-115,'1'); c.drawString(625,h-115,'N')
 box(28,h-80,255,'pickup_slots',['PK id','starts_at UNIQUE, ends_at','capacity, reserved'])
 box(325,h-80,270,'reservations',['PK id','FK slot_id → pickup_slots.id','FK ingredient_id → ingredients.id','amount, policy, note','request_key UNIQUE, request_hash','status, created_at, cancelled_at','unit_snapshot'])
 box(635,h-80,290,'reservation_lot_allocations',['PK/FK reservation_id → reservations.id','PK/FK lot_id → inventory_lots.id','amount'])

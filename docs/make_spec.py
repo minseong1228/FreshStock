@@ -76,7 +76,8 @@ tests=[('REQ-03','동시 출고','test_concurrent_and_cancel','성공 1건, 실�
 for n,(req,name,method,expected,actual) in enumerate(tests,1):wb['Test'].append([f'TEST-{n:02}',req,name,method,expected,actual,'통과','2026-12-13 격리 테스트 DB'])
 for s in wb:
  for row in s.iter_rows(min_row=4):
-  s.row_dimensions[row[0].row].height=42
+  longest=max((len(str(cell.value or ''))/(90 if s.title=='Query' and cell.column==4 else 24) for cell in row),default=1)
+  s.row_dimensions[row[0].row].height=min(400,max(42,16*(int(longest)+2)))
   for cell in row:cell.alignment=Alignment(vertical='top',wrap_text=True)
 wb.save(root/'docs/FreshStock_spec.xlsx')
 print('saved',qnumber,'queries')

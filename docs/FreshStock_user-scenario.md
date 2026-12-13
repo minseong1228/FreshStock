@@ -71,6 +71,8 @@ sequenceDiagram
 
 React + Vite, FastAPI, PostgreSQL을 사용한다. `ingredients`는 재료·총 재고, `inventory_lots`는 입고별 잔량과 기한, `storage_locations`는 보관 위치, `stock_usages`는 출고, `usage_lot_allocations`는 출고와 로트의 배정, `stock_movements`는 변동 이력, `stock_adjustments`는 실사, `ingredient_unit_changes`는 단위 변경을 저장한다. 각 테이블의 실제 PK·FK·UNIQUE·CHECK는 `db/fresh_schema.sql`을 기준으로 한다. 예약 기능은 웹 화면에서 제거했으나 과거 호환용 `pickup_slots`, `reservations`, `reservation_lot_allocations` 테이블과 API는 아직 남아 있다. 삭제했다고 주장하지 않는다.
 
+기본 함수 종속 예시는 `ingredients.id → name, unit, threshold`, `inventory_lots.id → ingredient_id, received_at, expires_on, location, initial_amount, remaining`, `(usage_id, lot_id) → amount`이다. 로트와 출고의 다대다 관계를 배정 테이블로 나눈다. 다만 `ingredients.stock`은 로트 잔량 합계를 중복 저장하는 의도적 비정규화다. 트랜잭션에서 함께 갱신하지만 DB 제약만으로 두 테이블의 합계 일치를 보장하지는 못하므로 오류·동시성 테스트와 주기적 대조가 필요하다. `inventory_lots.location`은 위치명 문자열이며 `storage_locations`에 대한 FK가 아니라 애플리케이션 검증에 의존한다. 따라서 전체 스키마가 엄밀하게 3NF라고 단정하지 않는다.
+
 입고·출고·취소·실사는 각각 DB 트랜잭션으로 처리하며 매개변수 바인딩을 사용한다. 재료 행을 우선 잠가 같은 재료의 동시 갱신을 직렬화한다. DB 연결은 격리 수준을 따로 지정하지 않으므로 서버 기본값을 따른다. PostgreSQL이 교착 상태를 감지하고 롤백하지만 애플리케이션 자동 재시도는 없다. 만료 로트 정리는 별도 트랜잭션이며 요청 실패와 독립적으로 커밋될 수 있다.
 
 인덱스: FIFO `idx_inventory_lots_fifo`, 기한 `idx_inventory_lots_expiry`, 이력의 식재료·시간 `idx_movements_ingredient_created`, 기간·정렬 `idx_movements_created_id`. 기간 조회 인덱스 실험은 `docs/verification.md`에 기록한다. 수량은 재료·기록 당시 단위·변동 유형별로 집계하며 이종 단위는 합산하지 않는다.
