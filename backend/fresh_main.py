@@ -10,7 +10,7 @@ from typing import Literal
 import psycopg
 from psycopg.rows import dict_row
 from starlette.concurrency import run_in_threadpool
-from fastapi import FastAPI, HTTPException, Header
+from fastapi import FastAPI, HTTPException, Header, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://freshstock:freshstock@localhost:5432/freshstock")
@@ -443,6 +443,34 @@ def update_lot(lot_id:int,data:LotDetails):
 @app.get('/api/ingredients/{ingredient_id}/movements')
 def movements(ingredient_id:int):
     with connect() as db: return db.execute("SELECT * FROM stock_movements WHERE ingredient_id=%s ORDER BY id DESC LIMIT 100",(ingredient_id,)).fetchall()
+
+@app.get('/api/reports/movements')
+def report_movements(start: date, end: date, ingredient_id: int | None = Query(default=None, gt=0),
+                     reason: Literal['RECEIPT','USE','USE_CANCEL','DISPOSE','ADJUSTMENT','RESERVE','RESERVE_CANCEL'] | None = None,
+                     order: Literal['newest','oldest'] = 'newest', page: int = Query(default=1, ge=1, le=100000),
+                     page_size: int = Query(default=20, ge=1, le=100)):
+    if end < start or end == date.max: raise HTTPException(422, '조회 기간을 확인해 주세요.')
+    tz=ZoneInfo('Asia/Seoul')
+    begin_at=datetime.combine(start,day_time.min,tzinfo=tz)
+    end_at=datetime.combine(end+timedelta(days=1),day_time.min,tzinfo=tz)
+    where='m.created_at >= %s AND m.created_at < %s'
+    params=[begin_at,end_at]
+    if ingredient_id is not None:
+        where+=' AND m.ingredient_id = %s'; params.append(ingredient_id)
+    if reason is not None:
+        where+=' AND m.reason = %s'; params.append(reason)
+    direction='DESC' if order=='newest' else 'ASC'
+    with connect() as db:
+        total=db.execute(f'SELECT count(*) AS n FROM stock_movements m WHERE {where}',params).fetchone()['n']
+        items=db.execute(f'''SELECT m.id,m.created_at,m.ingredient_id,i.name,m.lot_id,m.delta,m.reason,m.unit_snapshot AS unit
+            FROM stock_movements m JOIN ingredients i ON i.id=m.ingredient_id WHERE {where}
+            ORDER BY m.created_at {direction},m.id {direction} LIMIT %s OFFSET %s''',
+            [*params,page_size,(page-1)*page_size]).fetchall()
+        summary=db.execute(f'''SELECT m.ingredient_id,i.name,m.unit_snapshot AS unit,m.reason,
+            count(*) AS count,sum(m.delta) AS amount FROM stock_movements m JOIN ingredients i ON i.id=m.ingredient_id
+            WHERE {where} GROUP BY m.ingredient_id,i.name,m.unit_snapshot,m.reason
+            ORDER BY i.name,m.unit_snapshot,m.reason''',params).fetchall()
+    return {'items':items,'total':total,'page':page,'page_size':page_size,'summary':summary}
 
 @app.post('/api/ingredients/{ingredient_id}/receipts')
 def receipt(ingredient_id:int, data:Receipt):

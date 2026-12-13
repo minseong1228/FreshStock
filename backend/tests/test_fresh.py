@@ -159,6 +159,20 @@ def test_fifo_fefo():
     with psycopg.connect(URL) as db:
         assert db.execute('select lot_id from usage_lot_allocations where usage_id=%s',(a.json()['id'],)).fetchone()[0]==1
         assert db.execute('select lot_id from usage_lot_allocations where usage_id=%s',(b.json()['id'],)).fetchone()[0]==2
+
+def test_reports_filter_pagination_and_unit_separation():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    today=datetime.now(ZoneInfo('Asia/Seoul')).date().isoformat()
+    assert usage(10).status_code==201
+    assert usage(20).status_code==201
+    with TestClient(app) as c:
+        url=f'/api/reports/movements?start={today}&end={today}&ingredient_id=1&reason=USE&page_size=1'
+        first=c.get(url).json(); second=c.get(url+'&page=2').json()
+        assert first['total']==2 and len(first['items'])==1 and len(second['items'])==1
+        assert first['items'][0]['id'] != second['items'][0]['id']
+        assert first['summary'][0]['amount']==-30 and first['summary'][0]['unit']=='g'
+        assert c.get(f'/api/reports/movements?start={today}&end=2000-01-01').status_code==422
 def test_concurrent_and_cancel():
     with ThreadPoolExecutor(max_workers=2) as ex: r=list(ex.map(lambda _:usage(150),range(2)))
     assert sorted(x.status_code for x in r)==[201,409]
