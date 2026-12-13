@@ -44,6 +44,49 @@ def test_storage_location_configuration_and_receipt():
         assert any(x['location']=='4층' for x in c.get('/api/storage').json()['lots'])
         assert c.post('/api/ingredients/1/receipts',json={'amount':10,'expires_on':expiry,'location':'없는 위치'}).status_code==422
 
+def test_count_is_audited_idempotent_and_rejects_stale_values():
+    key=str(uuid4())
+    payload={'expected_remaining':100,'actual_remaining':75,'reason':'실사 확인'}
+    with TestClient(app) as c:
+        response=c.post('/api/lots/1/count',headers={'Idempotency-Key':key},json=payload)
+        assert response.status_code==201
+        assert c.post('/api/lots/1/count',headers={'Idempotency-Key':key},json=payload).json()['id']==response.json()['id']
+        assert c.post('/api/lots/1/count',headers={'Idempotency-Key':str(uuid4())},json=payload).status_code==409
+        assert c.post('/api/lots/1/count',headers={'Idempotency-Key':str(uuid4())},json={'expected_remaining':75,'actual_remaining':125,'reason':'실사 확인'}).status_code==422
+        assert c.get('/api/adjustments').json()[0]['reason']=='실사 확인'
+    with psycopg.connect(URL) as db:
+        assert db.execute('SELECT stock FROM ingredients WHERE id=1').fetchone()[0]==175
+        assert db.execute('SELECT remaining,initial_amount FROM inventory_lots WHERE id=1').fetchone()==(75,100)
+        assert db.execute("SELECT count(*) FROM stock_movements WHERE reason='ADJUSTMENT'").fetchone()[0]==1
+
+def test_simultaneous_counts_only_one_succeeds():
+    def count(amount):
+        with TestClient(app) as c:
+            return c.post('/api/lots/1/count',headers={'Idempotency-Key':str(uuid4())},json={'expected_remaining':100,'actual_remaining':amount,'reason':'실사'})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(count,[80,90]))
+    assert sorted(r.status_code for r in results)==[201,409]
+
+def test_count_preserves_space_for_usage_cancellation():
+    result=usage(30,'FIFO')
+    with TestClient(app) as c:
+        assert c.post('/api/lots/1/count',headers={'Idempotency-Key':str(uuid4())},json={'expected_remaining':70,'actual_remaining':90,'reason':'실사'}).status_code==422
+        assert c.post('/api/lots/1/count',headers={'Idempotency-Key':str(uuid4())},json={'expected_remaining':70,'actual_remaining':60,'reason':'실사'}).status_code==201
+        assert c.post(f"/api/usages/{result.json()['id']}/cancel").status_code==200
+    with psycopg.connect(URL) as db:
+        assert db.execute('SELECT remaining FROM inventory_lots WHERE id=1').fetchone()[0]==90
+
+def test_count_rolls_back_if_movement_fails():
+    with psycopg.connect(URL) as db:
+        db.execute("CREATE FUNCTION fail_adjustment() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.reason='ADJUSTMENT' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$")
+        db.execute('CREATE TRIGGER fail_adjustment BEFORE INSERT ON stock_movements FOR EACH ROW EXECUTE FUNCTION fail_adjustment()')
+    with TestClient(app) as c, pytest.raises(psycopg.Error):
+        c.post('/api/lots/1/count',headers={'Idempotency-Key':str(uuid4())},json={'expected_remaining':100,'actual_remaining':80,'reason':'실사'})
+    with psycopg.connect(URL) as db:
+        assert db.execute('SELECT remaining FROM inventory_lots WHERE id=1').fetchone()[0]==100
+        assert db.execute('SELECT stock FROM ingredients WHERE id=1').fetchone()[0]==200
+        assert db.execute('SELECT count(*) FROM stock_adjustments').fetchone()[0]==0
+
 def test_fifo_fefo():
     a,b=usage(30,'FIFO'),usage(30,'FEFO'); assert a.status_code==b.status_code==201
     with psycopg.connect(URL) as db:

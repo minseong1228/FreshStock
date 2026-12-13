@@ -224,3 +224,19 @@ input,select{caret-color:var(--green)}
 .fridge-config li button{min-height:40px;padding:7px 14px;border:1px solid var(--line);border-radius:7px;background:var(--paper);color:var(--ink)}
 .fridge-empty{margin:0;padding:12px 0;color:var(--muted)}
 @media(max-width:700px){.fridge-title{align-items:flex-start;flex-direction:column}.fridge-config-add{flex-wrap:wrap}.fridge-config-add input{max-width:none}}
+.quick-search-label{display:block;font-weight:700;margin-bottom:8px}
+#quick-search{max-width:620px}
+.quick-results{margin-top:24px;border-top:1px solid var(--line)}
+.quick-result{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:22px 2px;border-bottom:1px solid var(--line)}
+.quick-result h2{font-size:22px;margin:0 0 6px}.quick-result p{margin:5px 0}
+.quick-actions{display:flex;flex-wrap:wrap;gap:8px}
+.quick-actions button{min-height:44px;padding:8px 15px;border:1px solid #b5cbb8;border-radius:8px;background:var(--paper);color:var(--green);font-weight:700}
+.quick-actions button:hover{background:var(--wash)}
+.count-form{display:grid;gap:18px;max-width:800px}.count-current{margin:0}.count-current strong{color:var(--green);font-size:20px}
+.use-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,360px);gap:20px;align-items:start}
+.use-layout .panel{min-width:0}.usage-preview h2{margin-bottom:18px}.preview-name{font-size:21px;font-weight:700}
+.preview-line,.preview-lots li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.preview-warning{padding:10px 12px;color:var(--warning);background:var(--warning-bg);border-radius:7px;font-weight:700}
+.usage-preview h3{margin:24px 0 8px;font-size:19px}.preview-lots{list-style:none;margin:0 0 20px;padding:0}.preview-lots li span{overflow-wrap:anywhere}
+@media(max-width:1000px){.use-layout{grid-template-columns:1fr}.usage-preview{margin-top:0}}
+@media(max-width:700px){.quick-result{align-items:flex-start;flex-direction:column;gap:12px}.quick-actions{width:100%}.quick-actions button{flex:1}}

@@ -56,6 +56,11 @@ class LotDetails(BaseModel):
 class StorageLocationIn(BaseModel):
     name: str = Field(min_length=1, max_length=100, pattern=r".*\S.*")
 
+class StockCountIn(BaseModel):
+    expected_remaining: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    actual_remaining: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    reason: str = Field(min_length=1, max_length=200, pattern=r".*\S.*")
+
 class IngredientIn(BaseModel):
     name: str = Field(min_length=1, max_length=100, pattern=r".*\S.*")
     unit: str = Field(min_length=1, max_length=20, pattern=r".*\S.*")
@@ -257,7 +262,7 @@ def storage_lots():
 def storage():
     with connect() as db:
         locations=db.execute('SELECT id,name FROM storage_locations ORDER BY id').fetchall()
-        lots=db.execute("""SELECT l.id,l.ingredient_id,l.location,l.remaining,l.expires_on,
+        lots=db.execute("""SELECT l.id,l.ingredient_id,l.location,l.remaining,l.expires_on,l.received_at,
             i.name,i.unit,CASE WHEN l.expires_on IS NULL THEN 'UNKNOWN'
             WHEN l.expires_on <= (now() AT TIME ZONE 'Asia/Seoul')::date+3 THEN 'EXPIRING'
             ELSE 'AVAILABLE' END AS status
@@ -288,6 +293,40 @@ def delete_storage_location(location_id: int):
 def lots(ingredient_id:int):
     dispose_expired()
     with connect() as db: return db.execute("SELECT *, CASE WHEN expires_on IS NULL THEN 'UNKNOWN' WHEN expires_on < (now() AT TIME ZONE 'Asia/Seoul')::date THEN 'EXPIRED' WHEN expires_on <= (now() AT TIME ZONE 'Asia/Seoul')::date+3 THEN 'EXPIRING' ELSE 'AVAILABLE' END status FROM inventory_lots WHERE ingredient_id=%s ORDER BY received_at,id",(ingredient_id,)).fetchall()
+
+@app.post('/api/lots/{lot_id}/count', status_code=201)
+def count_lot(lot_id:int,data:StockCountIn,idempotency_key:UUID=Header(alias='Idempotency-Key')):
+    payload={'lot_id':lot_id,'expected':str(data.expected_remaining.normalize()),'actual':str(data.actual_remaining.normalize()),'reason':data.reason.strip()}
+    digest=hashlib.sha256(json.dumps(payload,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+    with connect() as db:
+        key=str(idempotency_key)
+        db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',(key,))
+        previous=db.execute('SELECT * FROM stock_adjustments WHERE request_key=%s',(key,)).fetchone()
+        if previous:
+            if previous['request_hash']!=digest: raise HTTPException(409,'같은 요청 식별자를 다른 내용에 사용할 수 없습니다.')
+            return previous
+        lookup=db.execute('SELECT ingredient_id FROM inventory_lots WHERE id=%s',(lot_id,)).fetchone()
+        if not lookup: raise HTTPException(404,'입고 로트가 없습니다.')
+        db.execute('SELECT id FROM ingredients WHERE id=%s FOR UPDATE',(lookup['ingredient_id'],))
+        lot=db.execute('SELECT * FROM inventory_lots WHERE id=%s FOR UPDATE',(lot_id,)).fetchone()
+        if lot['expires_on'] is not None and lot['expires_on'] < datetime.now(ZoneInfo('Asia/Seoul')).date(): raise HTTPException(409,'기한이 지난 로트는 실사 조정할 수 없습니다.')
+        if lot['remaining']!=data.expected_remaining: raise HTTPException(409,'재고가 변경되었습니다. 로트 목록을 새로고침하고 다시 확인해 주세요.')
+        reserved=db.execute("""SELECT
+            COALESCE((SELECT SUM(a.amount) FROM usage_lot_allocations a JOIN stock_usages u ON u.id=a.usage_id WHERE a.lot_id=%s AND u.status='CONFIRMED'),0)
+          + COALESCE((SELECT SUM(a.amount) FROM reservation_lot_allocations a JOIN reservations r ON r.id=a.reservation_id WHERE a.lot_id=%s AND r.status='CONFIRMED'),0) AS amount""",(lot_id,lot_id)).fetchone()['amount']
+        if data.actual_remaining+reserved>lot['initial_amount']: raise HTTPException(422,'취소 시 복구될 수량을 포함하면 최초 입고량을 초과합니다. 초과 재고는 별도 입고해 주세요.')
+        delta=data.actual_remaining-lot['remaining']
+        if not delta: raise HTTPException(422,'현재 수량과 실사 수량이 같습니다.')
+        result=db.execute('INSERT INTO stock_adjustments(ingredient_id,lot_id,before_amount,after_amount,reason,request_key,request_hash) VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *',(lot['ingredient_id'],lot_id,lot['remaining'],data.actual_remaining,data.reason.strip(),key,digest)).fetchone()
+        db.execute('UPDATE inventory_lots SET remaining=%s WHERE id=%s',(data.actual_remaining,lot_id))
+        db.execute('UPDATE ingredients SET stock=stock+%s WHERE id=%s',(delta,lot['ingredient_id']))
+        db.execute("INSERT INTO stock_movements(ingredient_id,lot_id,delta,reason) VALUES (%s,%s,%s,'ADJUSTMENT')",(lot['ingredient_id'],lot_id,delta))
+        return result
+
+@app.get('/api/adjustments')
+def adjustment_history():
+    with connect() as db:
+        return db.execute('SELECT a.id,a.lot_id,a.before_amount,a.after_amount,a.reason,a.created_at,i.name,i.unit FROM stock_adjustments a JOIN ingredients i ON i.id=a.ingredient_id ORDER BY a.created_at DESC,a.id DESC LIMIT 100').fetchall()
 
 @app.put('/api/lots/{lot_id}')
 def update_lot(lot_id:int,data:LotDetails):
