@@ -78,3 +78,5 @@ React + Vite, FastAPI, PostgreSQL을 사용한다. `ingredients`는 재료·총 
 인덱스: FIFO `idx_inventory_lots_fifo`, 기한 `idx_inventory_lots_expiry`, 이력의 식재료·시간 `idx_movements_ingredient_created`, 기간·정렬 `idx_movements_created_id`. 기간 조회 인덱스 실험은 `docs/verification.md`에 기록한다. 수량은 재료·기록 당시 단위·변동 유형별로 집계하며 이종 단위는 합산하지 않는다.
 
 Docker 실행과 환경변수는 README를 따른다. 역할 분담: 이민성 1인이 요구 분석, 설계, 구현, 테스트와 문서를 수행한다. 사용자 인증과 권한 관리는 구현되지 않았으며 가상 데이터만 사용한다.
+
+첫 화면의 AI 검색은 질문과 등록된 식재료·보관 위치 이름을 Gemini에 전달해 검색 의도를 해석한다. 재고 변동 수량은 서버의 DB 조회 결과를 사용하며, 재료 등록이나 입고는 사용자가 입력 내용을 확인한 후 실행한다. API 키는 서버 환경변수에 저장한다. AI 없이도 기본 재고 화면을 사용할 수 있다.

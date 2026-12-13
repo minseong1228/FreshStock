@@ -29,6 +29,7 @@ definitions = [
  ('재고 현황','ingredients','SC-01','조회'),
  ('재고 변동 이력','movements','SC-04','식재료 ID'),
  ('보관 로트 조회','storage_lots','SC-01','조회'),
+ ('AI 검색과 질문','interpret_search','SC-04','검색어'),
 ]
 wb=Workbook(); wb.remove(wb.active)
 headers={
