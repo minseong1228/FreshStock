@@ -35,6 +35,13 @@ app.add_middleware(CORSMiddleware,allow_origins=origins,allow_methods=["*"],allo
 def connect():
     return psycopg.connect(DATABASE_URL, row_factory=dict_row)
 
+def lock_ingredient_with_unit(db, ingredient_id, expected_revision):
+    row=db.execute('SELECT id,unit,unit_revision FROM ingredients WHERE id=%s FOR UPDATE',(ingredient_id,)).fetchone()
+    if not row: raise HTTPException(404,'식재료가 없습니다.')
+    if (expected_revision is None and row['unit_revision']>0) or (expected_revision is not None and expected_revision!=row['unit_revision']):
+        raise HTTPException(409,'식재료 단위가 변경되었습니다. 화면을 새로고침하고 수량을 다시 확인해 주세요.')
+    return row
+
 def dispose_expired():
     """한국 날짜로 기한이 지난 로트를 원자적으로 폐기. 서버 중단 중에는 동작하지 않는다."""
     with connect() as db:
@@ -50,6 +57,7 @@ class Receipt(BaseModel):
     amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     expires_on: date
     location: str = Field(min_length=1, max_length=100, pattern=r".*\S.*")
+    expected_unit_revision: int | None = Field(default=None, ge=0)
 
 class LotDetails(BaseModel):
     expires_on: date
@@ -62,6 +70,11 @@ class StockCountIn(BaseModel):
     expected_remaining: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     actual_remaining: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     reason: str = Field(min_length=1, max_length=200, pattern=r".*\S.*")
+    expected_unit_revision: int | None = Field(default=None, ge=0)
+
+class UnitChangeIn(BaseModel):
+    new_unit: str = Field(min_length=1, max_length=20, pattern=r".*\S.*")
+    expected_unit_revision: int = Field(ge=0)
 
 class SearchIn(BaseModel):
     query: str = Field(min_length=1, max_length=200, pattern=r".*\S.*")
@@ -124,7 +137,7 @@ async def interpret_search(data: SearchIn):
                 tz=ZoneInfo('Asia/Seoul'); begin_at=datetime.combine(start,day_time.min,tzinfo=tz); end_at=datetime.combine(end+timedelta(days=1),day_time.min,tzinfo=tz)
                 def get_movements():
                     with connect() as db:
-                        return db.execute("SELECT m.created_at,i.name,i.unit,m.delta,m.reason,COUNT(*) OVER() AS total FROM stock_movements m JOIN ingredients i ON i.id=m.ingredient_id WHERE m.created_at >= %s AND m.created_at < %s AND (cardinality(%s::bigint[])=0 OR m.ingredient_id=ANY(%s::bigint[])) ORDER BY m.created_at DESC,m.id DESC LIMIT 20",(begin_at,end_at,ids,ids)).fetchall()
+                        return db.execute("SELECT m.created_at,i.name,m.unit_snapshot AS unit,m.delta,m.reason,COUNT(*) OVER() AS total FROM stock_movements m JOIN ingredients i ON i.id=m.ingredient_id WHERE m.created_at >= %s AND m.created_at < %s AND (cardinality(%s::bigint[])=0 OR m.ingredient_id=ANY(%s::bigint[])) ORDER BY m.created_at DESC,m.id DESC LIMIT 20",(begin_at,end_at,ids,ids)).fetchall()
                 rows=await run_in_threadpool(get_movements); period=f'{start.isoformat()} ~ {end.isoformat()}'
                 labels={'RECEIPT':'입고','DISPOSE':'폐기','USE':'출고','USE_CANCEL':'출고 취소','RESERVE':'예약 차감','RESERVE_CANCEL':'예약 취소','ADJUSTMENT':'실사 조정'}
                 if not rows: answer=f'{period} 재고 변동 이력이 없어요.'
@@ -147,6 +160,7 @@ class UsageIn(BaseModel):
     amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     policy: Literal['FIFO', 'FEFO'] = 'FIFO'
     note: str = Field(default='', max_length=200)
+    expected_unit_revision: int | None = Field(default=None, ge=0)
 
 class SlotIn(BaseModel):
     starts_at: datetime
@@ -162,6 +176,7 @@ class ReservationIn(BaseModel):
     amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     policy: Literal['FIFO','FEFO'] = 'FEFO'
     note: str = Field(default='', max_length=200)
+    expected_unit_revision: int | None = Field(default=None, ge=0)
 
 @app.get('/api/slots')
 def list_slots():
@@ -173,7 +188,7 @@ def slot_reservations(slot_id: int):
     with connect() as db:
         if not db.execute('SELECT id FROM pickup_slots WHERE id=%s', (slot_id,)).fetchone():
             raise HTTPException(404, '시간대가 없습니다.')
-        return db.execute("SELECT r.id,r.amount,r.policy,r.note,i.name,i.unit FROM reservations r JOIN ingredients i ON i.id=r.ingredient_id WHERE r.slot_id=%s AND r.status='CONFIRMED' ORDER BY r.created_at,r.id", (slot_id,)).fetchall()
+        return db.execute("SELECT r.id,r.amount,r.policy,r.note,i.name,r.unit_snapshot AS unit FROM reservations r JOIN ingredients i ON i.id=r.ingredient_id WHERE r.slot_id=%s AND r.status='CONFIRMED' ORDER BY r.created_at,r.id", (slot_id,)).fetchall()
 
 @app.post('/api/slots', status_code=201)
 def create_slot(data: SlotIn):
@@ -211,7 +226,7 @@ def create_reservation(data: ReservationIn, idempotency_key: UUID = Header(alias
         if not slot: raise HTTPException(404,'시간대가 없습니다.')
         if slot['starts_at'] <= datetime.now(ZoneInfo('UTC')): raise HTTPException(409,'이미 시작한 시간대는 예약할 수 없습니다.')
         if slot['reserved'] >= slot['capacity']: raise HTTPException(409,'해당 시간대의 예약이 마감되었습니다.')
-        if not db.execute('SELECT id FROM ingredients WHERE id=%s FOR UPDATE',(data.ingredient_id,)).fetchone(): raise HTTPException(404,'식재료가 없습니다.')
+        lock_ingredient_with_unit(db,data.ingredient_id,data.expected_unit_revision)
         lots=db.execute("SELECT * FROM inventory_lots WHERE ingredient_id=%s AND remaining>0 AND expires_on >= GREATEST((now() AT TIME ZONE 'Asia/Seoul')::date,(%s::timestamptz AT TIME ZONE 'Asia/Seoul')::date) ORDER BY CASE WHEN %s='FEFO' THEN expires_on END, received_at,id FOR UPDATE",(data.ingredient_id,slot['starts_at'],data.policy)).fetchall()
         if sum((lot['remaining'] for lot in lots),Decimal(0)) < data.amount: raise HTTPException(409,'선택한 수령일까지 유효한 재고가 부족합니다.')
         r=db.execute('INSERT INTO reservations(slot_id,ingredient_id,amount,policy,note,request_key,request_hash) VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *',(data.slot_id,data.ingredient_id,data.amount,data.policy,data.note.strip(),key,digest)).fetchone()
@@ -230,7 +245,7 @@ def create_reservation(data: ReservationIn, idempotency_key: UUID = Header(alias
 @app.get('/api/reservations')
 def list_reservations():
     with connect() as db:
-        return db.execute('SELECT r.*,i.name,i.unit,s.starts_at,s.ends_at FROM reservations r JOIN ingredients i ON i.id=r.ingredient_id JOIN pickup_slots s ON s.id=r.slot_id ORDER BY r.created_at DESC,r.id DESC LIMIT 100').fetchall()
+        return db.execute('SELECT r.*,i.name,r.unit_snapshot AS unit,s.starts_at,s.ends_at FROM reservations r JOIN ingredients i ON i.id=r.ingredient_id JOIN pickup_slots s ON s.id=r.slot_id ORDER BY r.created_at DESC,r.id DESC LIMIT 100').fetchall()
 
 @app.post('/api/reservations/{reservation_id}/cancel')
 def cancel_reservation(reservation_id: int):
@@ -264,8 +279,7 @@ def create_usage(data: UsageIn, idempotency_key: UUID = Header(alias='Idempotenc
         if previous:
             if previous['request_hash'] != digest: raise HTTPException(409,'같은 요청 식별자를 다른 내용에 사용할 수 없습니다.')
             return previous
-        ingredient = db.execute('SELECT id FROM ingredients WHERE id=%s FOR UPDATE',(data.ingredient_id,)).fetchone()
-        if not ingredient: raise HTTPException(404,'식재료가 없습니다.')
+        lock_ingredient_with_unit(db,data.ingredient_id,data.expected_unit_revision)
         lots = db.execute("SELECT * FROM inventory_lots WHERE ingredient_id=%s AND remaining>0 AND expires_on >= (now() AT TIME ZONE 'Asia/Seoul')::date ORDER BY CASE WHEN %s='FEFO' THEN expires_on END, received_at,id FOR UPDATE",(data.ingredient_id,data.policy)).fetchall()
         if sum((lot['remaining'] for lot in lots), Decimal(0)) < data.amount: raise HTTPException(409,'사용 가능한 재고가 부족합니다.')
         usage = db.execute('INSERT INTO stock_usages(ingredient_id,amount,policy,request_key,request_hash,note) VALUES (%s,%s,%s,%s,%s,%s) RETURNING *',(data.ingredient_id,data.amount,data.policy,key,digest,data.note.strip())).fetchone()
@@ -283,7 +297,7 @@ def create_usage(data: UsageIn, idempotency_key: UUID = Header(alias='Idempotenc
 @app.get('/api/usages')
 def list_usages():
     with connect() as db:
-        return db.execute('SELECT u.*,i.name,i.unit FROM stock_usages u JOIN ingredients i ON i.id=u.ingredient_id ORDER BY u.created_at DESC,u.id DESC LIMIT 100').fetchall()
+        return db.execute('SELECT u.*,i.name,u.unit_snapshot AS unit FROM stock_usages u JOIN ingredients i ON i.id=u.ingredient_id ORDER BY u.created_at DESC,u.id DESC LIMIT 100').fetchall()
 
 @app.post('/api/usages/{usage_id}/cancel')
 def cancel_usage(usage_id: int):
@@ -309,6 +323,16 @@ def create_ingredient(data: IngredientIn):
         with connect() as db:
             return db.execute("INSERT INTO ingredients(name,unit,threshold) VALUES (%s,%s,%s) RETURNING *", (data.name.strip(),data.unit.strip(),data.threshold)).fetchone()
     except psycopg.errors.UniqueViolation: raise HTTPException(409,"이미 존재하는 재료입니다.")
+
+@app.put('/api/ingredients/{ingredient_id}/unit')
+def change_ingredient_unit(ingredient_id:int, data:UnitChangeIn):
+    with connect() as db:
+        row=lock_ingredient_with_unit(db,ingredient_id,data.expected_unit_revision)
+        new_unit=data.new_unit.strip()
+        if row['unit']==new_unit: raise HTTPException(422,'현재와 같은 단위입니다.')
+        updated=db.execute('UPDATE ingredients SET unit=%s,unit_revision=unit_revision+1 WHERE id=%s RETURNING *',(new_unit,ingredient_id)).fetchone()
+        db.execute('INSERT INTO ingredient_unit_changes(ingredient_id,old_unit,new_unit,old_stock,new_stock) VALUES (%s,%s,%s,%s,%s)',(ingredient_id,row['unit'],new_unit,updated['stock'],updated['stock']))
+        return updated
 
 @app.get('/api/ingredients')
 def ingredients():
@@ -383,7 +407,7 @@ def count_lot(lot_id:int,data:StockCountIn,idempotency_key:UUID=Header(alias='Id
             return previous
         lookup=db.execute('SELECT ingredient_id FROM inventory_lots WHERE id=%s',(lot_id,)).fetchone()
         if not lookup: raise HTTPException(404,'입고 로트가 없습니다.')
-        db.execute('SELECT id FROM ingredients WHERE id=%s FOR UPDATE',(lookup['ingredient_id'],))
+        lock_ingredient_with_unit(db,lookup['ingredient_id'],data.expected_unit_revision)
         lot=db.execute('SELECT * FROM inventory_lots WHERE id=%s FOR UPDATE',(lot_id,)).fetchone()
         if lot['expires_on'] is not None and lot['expires_on'] < datetime.now(ZoneInfo('Asia/Seoul')).date(): raise HTTPException(409,'기한이 지난 로트는 실사 조정할 수 없습니다.')
         if lot['remaining']!=data.expected_remaining: raise HTTPException(409,'재고가 변경되었습니다. 로트 목록을 새로고침하고 다시 확인해 주세요.')
@@ -402,7 +426,7 @@ def count_lot(lot_id:int,data:StockCountIn,idempotency_key:UUID=Header(alias='Id
 @app.get('/api/adjustments')
 def adjustment_history():
     with connect() as db:
-        return db.execute('SELECT a.id,a.lot_id,a.before_amount,a.after_amount,a.reason,a.created_at,i.name,i.unit FROM stock_adjustments a JOIN ingredients i ON i.id=a.ingredient_id ORDER BY a.created_at DESC,a.id DESC LIMIT 100').fetchall()
+        return db.execute('SELECT a.id,a.lot_id,a.before_amount,a.after_amount,a.reason,a.created_at,i.name,a.unit_snapshot AS unit FROM stock_adjustments a JOIN ingredients i ON i.id=a.ingredient_id ORDER BY a.created_at DESC,a.id DESC LIMIT 100').fetchall()
 
 @app.put('/api/lots/{lot_id}')
 def update_lot(lot_id:int,data:LotDetails):
@@ -426,6 +450,7 @@ def receipt(ingredient_id:int, data:Receipt):
     with connect() as db:
         if not db.execute('SELECT id FROM storage_locations WHERE name=%s FOR KEY SHARE',(data.location.strip(),)).fetchone():
             raise HTTPException(422,'등록된 보관 위치를 선택해 주세요.')
+        lock_ingredient_with_unit(db,ingredient_id,data.expected_unit_revision)
         row=db.execute("UPDATE ingredients SET stock=stock+%s WHERE id=%s RETURNING *",(data.amount,ingredient_id)).fetchone()
         if not row: raise HTTPException(404,"재료가 없습니다.")
         lot=db.execute("INSERT INTO inventory_lots(ingredient_id,expires_on,location,initial_amount,remaining) VALUES (%s,%s,%s,%s,%s) RETURNING id",(ingredient_id,data.expires_on,data.location.strip(),data.amount,data.amount)).fetchone()

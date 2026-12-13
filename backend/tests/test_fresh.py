@@ -18,6 +18,32 @@ def setup():
         db.execute("INSERT INTO inventory_lots(ingredient_id,received_at,expires_on,location,initial_amount,remaining) VALUES (1,now()-interval '2 days',(now() AT TIME ZONE 'Asia/Seoul')::date+20,'냉장고',100,100),(1,now()-interval '1 day',(now() AT TIME ZONE 'Asia/Seoul')::date+2,'냉장고',100,100)")
 def usage(amount=70,policy='FIFO',key=None):
     with TestClient(app) as c: return c.post('/api/usages',headers={'Idempotency-Key':str(key or uuid4())},json={'ingredient_id':1,'amount':amount,'policy':policy})
+
+def test_unit_change_keeps_numbers_and_preserves_history_units():
+    used=usage(30,'FIFO')
+    with TestClient(app) as c:
+        changed=c.put('/api/ingredients/1/unit',json={'new_unit':'개','expected_unit_revision':0})
+        assert changed.status_code==200 and changed.json()['stock']==170
+        assert changed.json()['unit']=='개' and changed.json()['unit_revision']==1
+        history=c.get('/api/usages').json()
+        assert history[0]['amount']==30 and history[0]['unit']=='g'
+        assert c.post(f"/api/usages/{used.json()['id']}/cancel").status_code==200
+        assert c.post('/api/usages',headers={'Idempotency-Key':str(uuid4())},json={'ingredient_id':1,'amount':5,'policy':'FIFO','expected_unit_revision':0}).status_code==409
+        assert c.post('/api/usages',headers={'Idempotency-Key':str(uuid4())},json={'ingredient_id':1,'amount':5,'policy':'FIFO','expected_unit_revision':1}).status_code==201
+        movements=c.get('/api/ingredients/1/movements').json()
+        assert any(x['reason']=='USE' and x['unit_snapshot']=='g' for x in movements)
+        assert any(x['reason']=='USE_CANCEL' and x['unit_snapshot']=='개' for x in movements)
+    with psycopg.connect(URL) as db:
+        assert db.execute('SELECT stock FROM ingredients WHERE id=1').fetchone()[0]==195
+        assert db.execute('SELECT old_unit,new_unit FROM ingredient_unit_changes').fetchone()==('g','개')
+
+def test_simultaneous_unit_changes_reject_stale_version():
+    def change(unit):
+        with TestClient(app) as c:
+            return c.put('/api/ingredients/1/unit',json={'new_unit':unit,'expected_unit_revision':0})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(change,['개','kg']))
+    assert sorted(r.status_code for r in results)==[200,409]
 def test_ai_search_missing_key_is_explicit(monkeypatch):
     monkeypatch.delenv('GEMINI_API_KEY',raising=False)
     with TestClient(app) as c:
