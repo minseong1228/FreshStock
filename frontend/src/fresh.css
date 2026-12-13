@@ -248,3 +248,12 @@ input,select{caret-color:var(--green)}
 .welcome-search button:hover{background:#347354}.welcome-search p{margin:8px 0 0;color:#fff;font-size:13px}
 .results-search{margin-bottom:18px}.results-search>div{max-width:760px}.results-search #quick-search{max-width:none}.results-search button{flex:none}
 @media(max-width:700px){.welcome-search{margin-bottom:20px}.welcome-search input{font-size:16px}.welcome-search button{min-width:76px}.welcome-search p{font-size:12px}}
+.welcome-header .welcome-search{position:absolute;left:50%;transform:translateX(-50%);width:min(38vw,620px);margin:0}
+.welcome-header .welcome-search label{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+.welcome-header .welcome-search input,.welcome-header .welcome-search button{min-height:48px}
+.welcome-header .welcome-search input{font-size:16px;padding:10px 14px}
+.welcome-header .welcome-search button{min-width:74px;padding:8px 14px}
+.assistant-answer{max-width:800px}.assistant-answer p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;line-height:1.8}
+@media(max-width:1100px){.welcome-header{flex-wrap:wrap}.welcome-header .welcome-search{position:static;transform:none;order:3;width:100%;max-width:none;margin:0}.welcome-header .welcome-nav{margin-left:auto}}
+@media(max-width:480px){.welcome-header .welcome-nav{margin-left:0}}
+@media(min-width:1101px){.welcome-header{display:grid;grid-template-columns:minmax(130px,1fr) minmax(240px,620px) minmax(max-content,1fr);gap:24px}.welcome-header .welcome-search{position:static;transform:none;width:100%}.welcome-header .welcome-nav{justify-content:flex-end}}

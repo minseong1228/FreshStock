@@ -28,7 +28,7 @@ def test_ai_search_validates_model_response(monkeypatch):
     import fresh_main
     monkeypatch.setenv('GEMINI_API_KEY','test-key')
     fresh_main.gemini_requests.clear()
-    result={'ingredient_ids':[1],'location':'냉장고','low_only':False,'expiring_only':True,'no_match':False}
+    result={'ingredient_ids':[1],'location':'냉장고','low_only':False,'expiring_only':True,'no_match':False,'intent':'SEARCH','days_back':0,'days_span':1,'answer':''}
     class FakeResponse:
         def raise_for_status(self): pass
         def json(self): return {'candidates':[{'content':{'parts':[{'text':json.dumps(result)}]}}]}
@@ -40,9 +40,16 @@ def test_ai_search_validates_model_response(monkeypatch):
     monkeypatch.setattr(fresh_main.httpx,'AsyncClient',FakeClient)
     with TestClient(app) as c:
         response=c.post('/api/search/interpret',json={'query':'냉장고의 임박 상추'})
-        assert response.status_code==200 and response.json()==result
+        assert response.status_code==200 and response.json()['ingredient_ids']==[1]
         result['ingredient_ids']=[999]
         assert c.post('/api/search/interpret',json={'query':'다른 재료'}).status_code==503
+        result.update({'ingredient_ids':[],'location':'','expiring_only':False,'intent':'HISTORY'})
+        with psycopg.connect(URL) as db:
+            db.execute("INSERT INTO stock_movements(ingredient_id,lot_id,delta,reason) VALUES (1,1,10,'RECEIPT')")
+        answer=c.post('/api/search/interpret',json={'query':'오늘 재고 변화 있었어?'}).json()
+        assert answer['intent']=='HISTORY' and '상추' in answer['answer'] and '+10' in answer['answer']
+        result.update({'intent':'GENERAL','answer':'FIFO는 먼저 입고한 재고를 먼저 사용하는 방식입니다.'})
+        assert c.post('/api/search/interpret',json={'query':'FIFO가 뭐야?'}).json()['answer'].startswith('FIFO')
 
 def test_storage_lots_returns_only_remaining_lots():
     with psycopg.connect(URL) as db:
