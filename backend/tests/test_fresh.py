@@ -50,6 +50,14 @@ def test_ai_search_validates_model_response(monkeypatch):
         assert answer['intent']=='HISTORY' and '상추' in answer['answer'] and '+10' in answer['answer']
         result.update({'intent':'GENERAL','answer':'FIFO는 먼저 입고한 재고를 먼저 사용하는 방식입니다.'})
         assert c.post('/api/search/interpret',json={'query':'FIFO가 뭐야?'}).json()['answer'].startswith('FIFO')
+        result.update({'intent':'ADD_INGREDIENT','proposed_name':'우동사리','answer':'','no_match':True})
+        proposal=c.post('/api/search/interpret',json={'query':'우동사리 식재료로 추가해줘'}).json()
+        assert proposal['intent']=='ADD_INGREDIENT' and proposal['proposed_name']=='우동사리'
+        with psycopg.connect(URL) as db:
+            assert db.execute("SELECT count(*) FROM ingredients WHERE name='우동사리'").fetchone()[0]==0
+        result.update({'intent':'RECEIPT','ingredient_ids':[1],'no_match':False,'proposed_name':'상추','quantity':'30','unit':'g','expiry':'2027-01-01'})
+        proposal=c.post('/api/search/interpret',json={'query':'상추 30g 입고해줘'}).json()
+        assert proposal['intent']=='RECEIPT' and proposal['quantity']=='30' and proposal['ingredient_ids']==[1]
 
 def test_storage_lots_returns_only_remaining_lots():
     with psycopg.connect(URL) as db:
