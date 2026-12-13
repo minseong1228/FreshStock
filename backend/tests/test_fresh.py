@@ -13,6 +13,7 @@ def setup():
     with psycopg.connect(URL,autocommit=True) as db:
         db.execute('DROP SCHEMA public CASCADE; CREATE SCHEMA public')
         db.execute((Path(__file__).resolve().parents[2]/'db/fresh_schema.sql').read_text(encoding='utf-8'))
+        db.execute("INSERT INTO storage_locations(name) VALUES ('냉장고')")
         db.execute("INSERT INTO ingredients(name,unit,stock,threshold) VALUES ('상추','g',200,0)")
         db.execute("INSERT INTO inventory_lots(ingredient_id,received_at,expires_on,location,initial_amount,remaining) VALUES (1,now()-interval '2 days',(now() AT TIME ZONE 'Asia/Seoul')::date+20,'냉장고',100,100),(1,now()-interval '1 day',(now() AT TIME ZONE 'Asia/Seoul')::date+2,'냉장고',100,100)")
 def usage(amount=70,policy='FIFO',key=None):
@@ -28,6 +29,20 @@ def test_storage_lots_returns_only_remaining_lots():
         assert len(result)==1
         assert result[0]['id']==2 and result[0]['name']=='상추'
         assert result[0]['location']=='냉장고' and result[0]['status']=='EXPIRING'
+
+def test_storage_location_configuration_and_receipt():
+    with TestClient(app) as c:
+        initial=c.get('/api/storage').json()
+        assert {'1층','2층','3층','야채칸'} <= {x['name'] for x in initial['locations']}
+        created=c.post('/api/storage/locations',json={'name':'4층'})
+        assert created.status_code==201
+        assert c.post('/api/storage/locations',json={'name':'4층'}).status_code==409
+        from datetime import datetime,timedelta,timezone
+        expiry=(datetime.now(timezone.utc)+timedelta(days=30)).date().isoformat()
+        assert c.post('/api/ingredients/1/receipts',json={'amount':10,'expires_on':expiry,'location':'4층'}).status_code==200
+        assert c.delete(f"/api/storage/locations/{created.json()['id']}").status_code==409
+        assert any(x['location']=='4층' for x in c.get('/api/storage').json()['lots'])
+        assert c.post('/api/ingredients/1/receipts',json={'amount':10,'expires_on':expiry,'location':'없는 위치'}).status_code==422
 
 def test_fifo_fefo():
     a,b=usage(30,'FIFO'),usage(30,'FEFO'); assert a.status_code==b.status_code==201

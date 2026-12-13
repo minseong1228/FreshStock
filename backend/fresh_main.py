@@ -53,6 +53,9 @@ class LotDetails(BaseModel):
     expires_on: date
     location: str = Field(min_length=1, max_length=100, pattern=r".*\S.*")
 
+class StorageLocationIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100, pattern=r".*\S.*")
+
 class IngredientIn(BaseModel):
     name: str = Field(min_length=1, max_length=100, pattern=r".*\S.*")
     unit: str = Field(min_length=1, max_length=20, pattern=r".*\S.*")
@@ -250,6 +253,37 @@ def storage_lots():
             FROM inventory_lots l JOIN ingredients i ON i.id=l.ingredient_id
             WHERE l.remaining > 0 ORDER BY l.location,l.expires_on NULLS LAST,l.id""").fetchall()
 
+@app.get('/api/storage')
+def storage():
+    with connect() as db:
+        locations=db.execute('SELECT id,name FROM storage_locations ORDER BY id').fetchall()
+        lots=db.execute("""SELECT l.id,l.ingredient_id,l.location,l.remaining,l.expires_on,
+            i.name,i.unit,CASE WHEN l.expires_on IS NULL THEN 'UNKNOWN'
+            WHEN l.expires_on <= (now() AT TIME ZONE 'Asia/Seoul')::date+3 THEN 'EXPIRING'
+            ELSE 'AVAILABLE' END AS status
+            FROM inventory_lots l JOIN ingredients i ON i.id=l.ingredient_id
+            WHERE l.remaining > 0 AND (l.expires_on IS NULL OR l.expires_on >= (now() AT TIME ZONE 'Asia/Seoul')::date)
+            ORDER BY l.expires_on NULLS LAST,l.id""").fetchall()
+        return {'locations':locations,'lots':lots}
+
+@app.post('/api/storage/locations', status_code=201)
+def create_storage_location(data: StorageLocationIn):
+    try:
+        with connect() as db:
+            return db.execute('INSERT INTO storage_locations(name) VALUES (%s) RETURNING id,name',(data.name.strip(),)).fetchone()
+    except psycopg.errors.UniqueViolation:
+        raise HTTPException(409,'이미 등록된 보관 위치입니다.')
+
+@app.delete('/api/storage/locations/{location_id}')
+def delete_storage_location(location_id: int):
+    with connect() as db:
+        location=db.execute('SELECT id,name FROM storage_locations WHERE id=%s FOR UPDATE',(location_id,)).fetchone()
+        if not location: raise HTTPException(404,'보관 위치가 없습니다.')
+        if db.execute('SELECT 1 FROM inventory_lots WHERE location=%s AND remaining>0 LIMIT 1',(location['name'],)).fetchone():
+            raise HTTPException(409,'재고가 있는 보관 위치는 삭제할 수 없습니다. 먼저 재고 위치를 변경해 주세요.')
+        db.execute('DELETE FROM storage_locations WHERE id=%s',(location_id,))
+        return {'ok':True}
+
 @app.get('/api/ingredients/{ingredient_id}/lots')
 def lots(ingredient_id:int):
     dispose_expired()
@@ -258,6 +292,8 @@ def lots(ingredient_id:int):
 @app.put('/api/lots/{lot_id}')
 def update_lot(lot_id:int,data:LotDetails):
     with connect() as db:
+        if not db.execute('SELECT id FROM storage_locations WHERE name=%s FOR KEY SHARE',(data.location.strip(),)).fetchone():
+            raise HTTPException(422,'등록된 보관 위치를 선택해 주세요.')
         lookup=db.execute("SELECT ingredient_id FROM inventory_lots WHERE id=%s",(lot_id,)).fetchone()
         if not lookup: raise HTTPException(404,"입고 로트가 없습니다.")
         db.execute("SELECT id FROM ingredients WHERE id=%s FOR UPDATE",(lookup['ingredient_id'],))
@@ -273,6 +309,8 @@ def movements(ingredient_id:int):
 def receipt(ingredient_id:int, data:Receipt):
     if data.expires_on < datetime.now(ZoneInfo('Asia/Seoul')).date(): raise HTTPException(422,"지난 유통기한으로 입고할 수 없습니다.")
     with connect() as db:
+        if not db.execute('SELECT id FROM storage_locations WHERE name=%s FOR KEY SHARE',(data.location.strip(),)).fetchone():
+            raise HTTPException(422,'등록된 보관 위치를 선택해 주세요.')
         row=db.execute("UPDATE ingredients SET stock=stock+%s WHERE id=%s RETURNING *",(data.amount,ingredient_id)).fetchone()
         if not row: raise HTTPException(404,"재료가 없습니다.")
         lot=db.execute("INSERT INTO inventory_lots(ingredient_id,expires_on,location,initial_amount,remaining) VALUES (%s,%s,%s,%s,%s) RETURNING id",(ingredient_id,data.expires_on,data.location.strip(),data.amount,data.amount)).fetchone()
