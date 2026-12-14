@@ -261,3 +261,16 @@ input,select{caret-color:var(--green)}
 @media(min-width:1101px){.welcome-header{display:grid;grid-template-columns:minmax(130px,1fr) minmax(240px,620px) minmax(max-content,1fr);gap:24px}.welcome-header .welcome-search{position:static;transform:none;width:100%}.welcome-header .welcome-nav{justify-content:flex-end}}
 .report-pagination { display: flex; align-items: center; justify-content: center; gap: 1rem; margin-top: 1rem; }
 .report-pagination button { min-height: 44px; min-width: 76px; }
+.ingredient-actions{border-top:1px solid var(--line);padding:10px 8px;position:relative}
+.ingredient-actions-line{display:flex;align-items:center;gap:8px;min-height:54px}
+.ingredient-open{display:grid;gap:2px;flex:1;min-width:0;text-align:left;border:0;background:none;color:var(--ink);padding:2px 0}
+.ingredient-open b{font-size:18px}.ingredient-open small{font-size:16px;color:var(--muted)}
+.ingredient-unit,.ingredient-more{min-width:44px;min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--green);font-weight:700}
+.ingredient-unit:hover,.ingredient-more:hover{background:var(--wash);border-color:var(--green)}
+.ingredient-threshold{font-style:normal;font-size:14px;font-weight:700;color:var(--warning);background:var(--warning-bg);border-radius:5px;padding:4px 8px;white-space:nowrap}
+.ingredient-action-panel{display:grid;gap:10px;padding:14px;margin:4px 0 8px;background:var(--paper);border:1px solid var(--line);border-radius:8px}
+.ingredient-action-panel p{margin:0;line-height:1.55}.ingredient-action-panel label{display:grid;gap:6px;font-weight:700}.ingredient-action-panel>div{display:flex;gap:8px;flex-wrap:wrap}
+.ingredient-action-panel button,.archived-row button{min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--green);font-weight:700}
+.ingredient-actions-compact{border:0;padding:8px 0}.ingredient-actions-compact .ingredient-actions-line{justify-content:flex-start}.ingredient-actions-caption{font-weight:700;color:var(--muted)}
+.archived-ingredients>p{margin:12px 0}.archived-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+@media(max-width:480px){.ingredient-actions-line{gap:4px}.ingredient-threshold{font-size:12px;padding:4px}.ingredient-open b{font-size:16px}.ingredient-open small{font-size:14px}}

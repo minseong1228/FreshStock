@@ -44,6 +44,23 @@ def test_simultaneous_unit_changes_reject_stale_version():
     with ThreadPoolExecutor(max_workers=2) as pool:
         results=list(pool.map(change,['개','kg']))
     assert sorted(r.status_code for r in results)==[200,409]
+
+def test_archived_ingredient_can_be_restored_without_losing_inventory_or_history():
+    used=usage(30)
+    assert used.status_code==201
+    with TestClient(app) as c:
+        assert c.delete('/api/ingredients/1').status_code==200
+        assert not c.get('/api/ingredients').json()
+        assert not c.get('/api/storage/lots').json()
+        archived=c.get('/api/ingredients/archived').json()
+        assert archived[0]['id']==1 and archived[0]['stock']==170
+        assert c.post('/api/ingredients/1/receipts',json={'amount':1,'expires_on':'2099-01-01','location':'냉장고'}).status_code==409
+        assert c.get('/api/usages').json()[0]['id']==used.json()['id']
+        assert c.post('/api/ingredients/1/restore').status_code==200
+        assert c.get('/api/ingredients').json()[0]['stock']==170
+        assert c.post(f"/api/usages/{used.json()['id']}/cancel").status_code==200
+        assert c.get('/api/ingredients').json()[0]['stock']==200
+        assert c.post('/api/ingredients/1/restore').status_code==409
 def test_ai_search_missing_key_is_explicit(monkeypatch):
     monkeypatch.delenv('GEMINI_API_KEY',raising=False)
     with TestClient(app) as c:

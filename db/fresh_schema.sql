@@ -14,6 +14,7 @@ CREATE INDEX idx_inventory_lots_expiry ON inventory_lots(expires_on) WHERE remai
 CREATE INDEX idx_stock_usages_created ON stock_usages(created_at DESC,id DESC);
 CREATE INDEX idx_movements_ingredient_created ON stock_movements(ingredient_id,created_at DESC);
 CREATE INDEX idx_movements_created_id ON stock_movements(created_at DESC,id DESC);
+ALTER TABLE ingredients ADD COLUMN archived_at timestamptz;
 
 CREATE TABLE pickup_slots (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, starts_at timestamptz NOT NULL UNIQUE, ends_at timestamptz NOT NULL CHECK(ends_at>starts_at), capacity integer NOT NULL CHECK(capacity>0), reserved integer NOT NULL DEFAULT 0 CHECK(reserved>=0 AND reserved<=capacity));
 CREATE TABLE reservations (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, slot_id bigint NOT NULL REFERENCES pickup_slots(id), ingredient_id bigint NOT NULL REFERENCES ingredients(id), amount numeric(12,2) NOT NULL CHECK(amount>0), policy text NOT NULL CHECK(policy IN ('FIFO','FEFO')), note text NOT NULL DEFAULT '', request_key uuid NOT NULL UNIQUE, request_hash text NOT NULL, status text NOT NULL DEFAULT 'CONFIRMED' CHECK(status IN ('CONFIRMED','CANCELLED')), created_at timestamptz NOT NULL DEFAULT now(), cancelled_at timestamptz, CHECK((status='CANCELLED')=(cancelled_at IS NOT NULL)));

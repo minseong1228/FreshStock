@@ -36,8 +36,9 @@ def connect():
     return psycopg.connect(DATABASE_URL, row_factory=dict_row)
 
 def lock_ingredient_with_unit(db, ingredient_id, expected_revision):
-    row=db.execute('SELECT id,unit,unit_revision FROM ingredients WHERE id=%s FOR UPDATE',(ingredient_id,)).fetchone()
+    row=db.execute('SELECT id,unit,unit_revision,archived_at FROM ingredients WHERE id=%s FOR UPDATE',(ingredient_id,)).fetchone()
     if not row: raise HTTPException(404,'식재료가 없습니다.')
+    if row['archived_at'] is not None: raise HTTPException(409,'삭제된 식재료입니다. 복구한 뒤 다시 시도해 주세요.')
     if (expected_revision is None and row['unit_revision']>0) or (expected_revision is not None and expected_revision!=row['unit_revision']):
         raise HTTPException(409,'식재료 단위가 변경되었습니다. 화면을 새로고침하고 수량을 다시 확인해 주세요.')
     return row
@@ -93,7 +94,7 @@ async def interpret_search(data: SearchIn):
         gemini_requests.append(now)
     def catalog():
         with connect() as db:
-            return {'ingredients':db.execute('SELECT id,name FROM ingredients ORDER BY id LIMIT 500').fetchall(),
+            return {'ingredients':db.execute('SELECT id,name FROM ingredients WHERE archived_at IS NULL ORDER BY id LIMIT 500').fetchall(),
                     'locations':[r['name'] for r in db.execute('SELECT name FROM storage_locations ORDER BY id LIMIT 200').fetchall()]}
     items=await run_in_threadpool(catalog)
     prompt=('요청의 intent를 SEARCH(현재 재고 찾기), HISTORY(과거 재고 변동 질문), ADD_INGREDIENT(새 식재료 종류 등록), RECEIPT(기존 식재료의 재고 입고), GENERAL(일반적인 질문), UNSUPPORTED(특정 기간을 판단할 수 없는 과거 질문) 중 하나로 분류하세요. "우동사리 식재료로 추가해줘"는 ADD_INGREDIENT입니다. '
@@ -322,7 +323,28 @@ def create_ingredient(data: IngredientIn):
     try:
         with connect() as db:
             return db.execute("INSERT INTO ingredients(name,unit,threshold) VALUES (%s,%s,%s) RETURNING *", (data.name.strip(),data.unit.strip(),data.threshold)).fetchone()
-    except psycopg.errors.UniqueViolation: raise HTTPException(409,"이미 존재하는 재료입니다.")
+    except psycopg.errors.UniqueViolation: raise HTTPException(409,"이미 등록된 이름입니다. 삭제된 재료라면 복구해 주세요.")
+
+@app.delete('/api/ingredients/{ingredient_id}')
+def archive_ingredient(ingredient_id:int):
+    with connect() as db:
+        row=db.execute('SELECT id,archived_at FROM ingredients WHERE id=%s FOR UPDATE',(ingredient_id,)).fetchone()
+        if not row: raise HTTPException(404,'식재료가 없습니다.')
+        if row['archived_at'] is not None: raise HTTPException(409,'이미 삭제된 식재료입니다.')
+        return db.execute('UPDATE ingredients SET archived_at=now() WHERE id=%s RETURNING id,name,archived_at',(ingredient_id,)).fetchone()
+
+@app.get('/api/ingredients/archived')
+def archived_ingredients():
+    with connect() as db:
+        return db.execute('SELECT id,name,unit,stock,archived_at FROM ingredients WHERE archived_at IS NOT NULL ORDER BY archived_at DESC,id DESC').fetchall()
+
+@app.post('/api/ingredients/{ingredient_id}/restore')
+def restore_ingredient(ingredient_id:int):
+    with connect() as db:
+        row=db.execute('SELECT id,archived_at FROM ingredients WHERE id=%s FOR UPDATE',(ingredient_id,)).fetchone()
+        if not row: raise HTTPException(404,'식재료가 없습니다.')
+        if row['archived_at'] is None: raise HTTPException(409,'이미 복구된 식재료입니다.')
+        return db.execute('UPDATE ingredients SET archived_at=NULL WHERE id=%s RETURNING id,name,unit,stock',(ingredient_id,)).fetchone()
 
 @app.put('/api/ingredients/{ingredient_id}/unit')
 def change_ingredient_unit(ingredient_id:int, data:UnitChangeIn):
@@ -338,13 +360,13 @@ def change_ingredient_unit(ingredient_id:int, data:UnitChangeIn):
 def ingredients():
     dispose_expired()
     with connect() as db:
-        return db.execute("""SELECT i.*, COALESCE(SUM(l.remaining) FILTER (WHERE l.expires_on >= (now() AT TIME ZONE 'Asia/Seoul')::date),0) usable_stock, COALESCE(SUM(l.remaining) FILTER (WHERE l.expires_on IS NULL),0) unknown_stock, COALESCE(SUM(l.remaining) FILTER (WHERE l.expires_on < (now() AT TIME ZONE 'Asia/Seoul')::date),0) expired_stock, COALESCE(SUM(l.remaining) FILTER (WHERE l.expires_on BETWEEN (now() AT TIME ZONE 'Asia/Seoul')::date AND (now() AT TIME ZONE 'Asia/Seoul')::date+3),0) expiring_stock, (COALESCE(SUM(l.remaining) FILTER (WHERE l.expires_on >= (now() AT TIME ZONE 'Asia/Seoul')::date),0) <= i.threshold) AS low FROM ingredients i LEFT JOIN inventory_lots l ON l.ingredient_id=i.id GROUP BY i.id ORDER BY i.id""").fetchall()
+        return db.execute("""SELECT i.*, COALESCE(SUM(l.remaining) FILTER (WHERE l.expires_on >= (now() AT TIME ZONE 'Asia/Seoul')::date),0) usable_stock, COALESCE(SUM(l.remaining) FILTER (WHERE l.expires_on IS NULL),0) unknown_stock, COALESCE(SUM(l.remaining) FILTER (WHERE l.expires_on < (now() AT TIME ZONE 'Asia/Seoul')::date),0) expired_stock, COALESCE(SUM(l.remaining) FILTER (WHERE l.expires_on BETWEEN (now() AT TIME ZONE 'Asia/Seoul')::date AND (now() AT TIME ZONE 'Asia/Seoul')::date+3),0) expiring_stock, (COALESCE(SUM(l.remaining) FILTER (WHERE l.expires_on >= (now() AT TIME ZONE 'Asia/Seoul')::date),0) <= i.threshold) AS low FROM ingredients i LEFT JOIN inventory_lots l ON l.ingredient_id=i.id WHERE i.archived_at IS NULL GROUP BY i.id ORDER BY i.id""").fetchall()
 
 @app.get('/api/alerts')
 def alerts():
     dispose_expired()
     with connect() as db:
-        return db.execute("""SELECT l.id AS lot_id,l.ingredient_id,i.name,i.unit,l.remaining,l.expires_on,l.location,CASE WHEN l.expires_on=(now() AT TIME ZONE 'Asia/Seoul')::date THEN 'TODAY' ELSE 'SOON' END AS urgency FROM inventory_lots l JOIN ingredients i ON i.id=l.ingredient_id WHERE l.remaining>0 AND l.expires_on BETWEEN (now() AT TIME ZONE 'Asia/Seoul')::date AND (now() AT TIME ZONE 'Asia/Seoul')::date+3 ORDER BY l.expires_on,l.id""").fetchall()
+        return db.execute("""SELECT l.id AS lot_id,l.ingredient_id,i.name,i.unit,l.remaining,l.expires_on,l.location,CASE WHEN l.expires_on=(now() AT TIME ZONE 'Asia/Seoul')::date THEN 'TODAY' ELSE 'SOON' END AS urgency FROM inventory_lots l JOIN ingredients i ON i.id=l.ingredient_id WHERE i.archived_at IS NULL AND l.remaining>0 AND l.expires_on BETWEEN (now() AT TIME ZONE 'Asia/Seoul')::date AND (now() AT TIME ZONE 'Asia/Seoul')::date+3 ORDER BY l.expires_on,l.id""").fetchall()
 
 @app.get('/api/storage/lots')
 def storage_lots():
@@ -356,7 +378,7 @@ def storage_lots():
             WHEN l.expires_on <= (now() AT TIME ZONE 'Asia/Seoul')::date+3 THEN 'EXPIRING'
             ELSE 'AVAILABLE' END AS status
             FROM inventory_lots l JOIN ingredients i ON i.id=l.ingredient_id
-            WHERE l.remaining > 0 ORDER BY l.location,l.expires_on NULLS LAST,l.id""").fetchall()
+            WHERE i.archived_at IS NULL AND l.remaining > 0 ORDER BY l.location,l.expires_on NULLS LAST,l.id""").fetchall()
 
 @app.get('/api/storage')
 def storage():
@@ -367,7 +389,7 @@ def storage():
             WHEN l.expires_on <= (now() AT TIME ZONE 'Asia/Seoul')::date+3 THEN 'EXPIRING'
             ELSE 'AVAILABLE' END AS status
             FROM inventory_lots l JOIN ingredients i ON i.id=l.ingredient_id
-            WHERE l.remaining > 0 AND (l.expires_on IS NULL OR l.expires_on >= (now() AT TIME ZONE 'Asia/Seoul')::date)
+            WHERE i.archived_at IS NULL AND l.remaining > 0 AND (l.expires_on IS NULL OR l.expires_on >= (now() AT TIME ZONE 'Asia/Seoul')::date)
             ORDER BY l.expires_on NULLS LAST,l.id""").fetchall()
         return {'locations':locations,'lots':lots}
 
@@ -435,7 +457,8 @@ def update_lot(lot_id:int,data:LotDetails):
             raise HTTPException(422,'등록된 보관 위치를 선택해 주세요.')
         lookup=db.execute("SELECT ingredient_id FROM inventory_lots WHERE id=%s",(lot_id,)).fetchone()
         if not lookup: raise HTTPException(404,"입고 로트가 없습니다.")
-        db.execute("SELECT id FROM ingredients WHERE id=%s FOR UPDATE",(lookup['ingredient_id'],))
+        ingredient=db.execute("SELECT id,archived_at FROM ingredients WHERE id=%s FOR UPDATE",(lookup['ingredient_id'],)).fetchone()
+        if ingredient['archived_at'] is not None: raise HTTPException(409,'삭제된 식재료입니다. 복구한 뒤 다시 시도해 주세요.')
         conflict=db.execute("SELECT 1 FROM reservation_lot_allocations a JOIN reservations r ON r.id=a.reservation_id JOIN pickup_slots s ON s.id=r.slot_id WHERE a.lot_id=%s AND r.status='CONFIRMED' AND (s.starts_at AT TIME ZONE 'Asia/Seoul')::date > %s LIMIT 1",(lot_id,data.expires_on)).fetchone()
         if conflict: raise HTTPException(409,'이 로트가 예약된 수령일보다 유통기한을 앞당길 수 없습니다.')
         return db.execute("UPDATE inventory_lots SET expires_on=%s,location=%s WHERE id=%s RETURNING *",(data.expires_on,data.location.strip(),lot_id)).fetchone()
