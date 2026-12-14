@@ -71,13 +71,12 @@ function App({role,onLogout,onRequireLogin,initialSearch}){
  const [lotIngredient,LI]=useState(''),[lots,L]=useState([]),[edit,E]=useState({}),[receipts,R]=useState({});
  const [storage,SETSTORAGE]=useState(null),[storageError,SETSTORAGEERROR]=useState('');
  async function loadStorage(){try{const data=await call('/api/storage');SETSTORAGE(data);SETSTORAGEERROR('')}catch(e){SETSTORAGEERROR(e.message)}}
- useEffect(()=>{if(role)loadStorage()},[role]);
- useEffect(()=>{if((view==='fridge'||view==='use'||view==='search')&&storage)loadStorage()},[view]);
+ useEffect(()=>{if(role&&['stock','manage','fridge','use','search'].includes(view))loadStorage()},[role,view]);
  const [newName,NN]=useState(''),[unit,UNIT]=useState('g'),[threshold,T]=useState('0'),[auditIngredient,AUDIT]=useState(''),[welcomeSearch,WELCOMESEARCH]=useState(initialSearch||'');
  const pending=useRef(null),lock=useRef(false);
  const [contextRequest,SETCONTEXTREQUEST]=useState(null);
  const [stockTarget,STOCKTARGET]=useState(null),[useError,USEERROR]=useState(''),[stockSearch,SETSTOCKSEARCH]=useState(''),[alerts,SETALERTS]=useState([]),[lotTarget,SETLOTTARGET]=useState(null);
- async function refresh(){const [a,b,c]=await Promise.all([call('/api/ingredients'),call('/api/usages'),call('/api/alerts')]);S(a);U(b);SETALERTS(c);LOADERROR(false)}
+ async function refresh(){await Promise.all([call('/api/ingredients').then(S),call('/api/usages').then(U),call('/api/alerts').then(SETALERTS)]);LOADERROR(false)}
  useEffect(()=>{if(role)refresh().catch(e=>{LOADERROR(true);N('데이터를 불러오지 못했습니다: '+e.message)}).finally(()=>LOADING(false)); const sync=()=>{const next=location.hash.slice(1);if(next===''||next==='welcome')V('welcome');else if(next==='search'||nav.some(([id])=>id===next)){if(role)V(next);else onRequireLogin(next)}};window.addEventListener('hashchange',sync);return()=>window.removeEventListener('hashchange',sync)},[role]);
  async function action(fn,message){if(lock.current)return;lock.current=true;B(true);N('처리하고 있어요.');try{await fn();await refresh();N(message)}catch(e){N(e.message)}finally{lock.current=false;B(false)}}
  async function loadLots(id){LI(id);E({});L(id?await call(`/api/ingredients/${id}/lots`):[])}

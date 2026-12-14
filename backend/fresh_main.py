@@ -87,8 +87,10 @@ async def protect_api(request:Request,call_next):
     header=request.headers.get('Authorization','')
     user_id=_valid_token(header[7:]) if header.startswith('Bearer ') else None
     if not user_id:return JSONResponse(status_code=401,content={'detail':'로그인해 주세요.'})
-    with connect() as db:
-        user=db.execute('SELECT id,username,role FROM app_users WHERE id=%s AND active=true',(user_id,)).fetchone()
+    def lookup_user():
+        with connect() as db:
+            return db.execute('SELECT id,username,role FROM app_users WHERE id=%s AND active=true',(user_id,)).fetchone()
+    user=await run_in_threadpool(lookup_user)
     if not user:return JSONResponse(status_code=401,content={'detail':'로그인해 주세요.'})
     role=user['role']
     admin_only=(request.method=='DELETE' and (re.fullmatch(r'/api/ingredients/\d+',path) or re.fullmatch(r'/api/storage/locations/\d+',path))) or (request.method in ('POST','PUT') and re.fullmatch(r'/api/ingredients/\d+/(unit|restore)',path)) or path=='/api/ingredients/archived'
