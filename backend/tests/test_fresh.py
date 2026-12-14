@@ -10,6 +10,7 @@ os.environ['DATABASE_URL']=URL
 from fresh_main import app
 @pytest.fixture(autouse=True)
 def setup():
+    app.state.test_bypass_auth=True
     with psycopg.connect(URL,autocommit=True) as db:
         db.execute('DROP SCHEMA public CASCADE; CREATE SCHEMA public')
         db.execute((Path(__file__).resolve().parents[2]/'db/fresh_schema.sql').read_text(encoding='utf-8'))
@@ -176,6 +177,31 @@ def test_fifo_fefo():
     with psycopg.connect(URL) as db:
         assert db.execute('select lot_id from usage_lot_allocations where usage_id=%s',(a.json()['id'],)).fetchone()[0]==1
         assert db.execute('select lot_id from usage_lot_allocations where usage_id=%s',(b.json()['id'],)).fetchone()[0]==2
+
+def test_stock_consistency_detects_mismatch_without_modifying_stock():
+    with TestClient(app) as c:
+        result=c.get('/api/reports/stock-consistency').json()
+        assert result['mismatch_count']==0 and result['items'][0]['lot_total']==200
+        with psycopg.connect(URL) as db: db.execute('UPDATE ingredients SET stock=190 WHERE id=1')
+        result=c.get('/api/reports/stock-consistency').json()
+        assert result['mismatch_count']==1 and result['items'][0]['difference']==-10
+        with psycopg.connect(URL) as db: assert db.execute('SELECT stock FROM ingredients WHERE id=1').fetchone()[0]==190
+
+def test_demo_login_and_server_role_checks(monkeypatch):
+    monkeypatch.setenv('AUTH_DEMO_PASSWORD','test-password-12345')
+    monkeypatch.setenv('AUTH_SIGNING_SECRET','test-signing-secret-longer-than-32-bytes')
+    app.state.test_bypass_auth=False
+    try:
+        with TestClient(app) as c:
+            assert c.get('/api/ingredients').status_code==401
+            assert c.post('/api/auth/login',json={'role':'staff','password':'wrong'}).status_code==401
+            staff=c.post('/api/auth/login',json={'role':'staff','password':'test-password-12345'}).json()['token']
+            admin=c.post('/api/auth/login',json={'role':'admin','password':'test-password-12345'}).json()['token']
+            assert c.get('/api/ingredients',headers={'Authorization':'Bearer '+staff}).status_code==200
+            assert c.delete('/api/ingredients/1',headers={'Authorization':'Bearer '+staff}).status_code==403
+            assert c.put('/api/ingredients/1/unit',headers={'Authorization':'Bearer '+staff},json={'new_unit':'개','expected_unit_revision':0}).status_code==403
+            assert c.delete('/api/ingredients/1',headers={'Authorization':'Bearer '+admin}).status_code==200
+    finally: app.state.test_bypass_auth=True
 
 def test_reports_filter_pagination_and_unit_separation():
     from datetime import datetime

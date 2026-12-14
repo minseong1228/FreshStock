@@ -1,4 +1,4 @@
-import os, hashlib, asyncio, logging, json, time, re
+import os, hashlib, asyncio, logging, json, time, re, hmac, secrets, base64, binascii
 from collections import deque
 import httpx
 from contextlib import asynccontextmanager
@@ -10,7 +10,8 @@ from typing import Literal
 import psycopg
 from psycopg.rows import dict_row
 from starlette.concurrency import run_in_threadpool
-from fastapi import FastAPI, HTTPException, Header, Query
+from fastapi import FastAPI, HTTPException, Header, Query, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://freshstock:freshstock@localhost:5432/freshstock")
@@ -30,7 +31,60 @@ async def lifespan(app):
         except asyncio.CancelledError: pass
 app = FastAPI(title="FreshStock API", lifespan=lifespan)
 origins = ["http://localhost:5173", "http://127.0.0.1:5173", "https://freshstock-ingredients-app.web.app", "https://freshstock-ingredients-app.firebaseapp.com"] + [x.strip() for x in os.getenv("CORS_ORIGINS", "").split(",") if x.strip()]
-app.add_middleware(CORSMiddleware,allow_origins=origins,allow_methods=["*"],allow_headers=["*"])
+class DemoLogin(BaseModel):
+    password: str = Field(min_length=1,max_length=256)
+    role: Literal['admin','staff']
+
+login_attempts=deque()
+login_lock=asyncio.Lock()
+
+def _signing_key():
+    key=os.getenv('AUTH_SIGNING_SECRET','')
+    return key.encode() if len(key)>=32 else None
+
+def _valid_token(token):
+    key=_signing_key()
+    if not key:return None
+    try:
+        payload,sig=token.split('.')
+        expected=hmac.new(key,payload.encode(),hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig,expected):return None
+        data=json.loads(base64.urlsafe_b64decode(payload+'='*(-len(payload)%4)))
+        if data.get('role') not in ('admin','staff') or data.get('exp',0)<=time.time():return None
+        return data['role']
+    except (ValueError,TypeError,KeyError,binascii.Error):return None
+
+@app.middleware('http')
+async def protect_api(request:Request,call_next):
+    path=request.url.path
+    if request.method=='OPTIONS' or not path.startswith('/api/') or path=='/api/auth/login' or getattr(app.state,'test_bypass_auth',False):
+        return await call_next(request)
+    header=request.headers.get('Authorization','')
+    role=_valid_token(header[7:]) if header.startswith('Bearer ') else None
+    if not role:return JSONResponse(status_code=401,content={'detail':'로그인해 주세요.'})
+    admin_only=(request.method=='DELETE' and (re.fullmatch(r'/api/ingredients/\d+',path) or re.fullmatch(r'/api/storage/locations/\d+',path))) or (request.method in ('POST','PUT') and re.fullmatch(r'/api/ingredients/\d+/(unit|restore)',path)) or path=='/api/ingredients/archived'
+    if admin_only and role!='admin':return JSONResponse(status_code=403,content={'detail':'관리자만 사용할 수 있습니다.'})
+    request.state.role=role
+    return await call_next(request)
+
+app.add_middleware(CORSMiddleware,allow_origins=origins,allow_methods=['*'],allow_headers=['*'])
+
+@app.post('/api/auth/login')
+async def demo_login(data:DemoLogin):
+    password=os.getenv('AUTH_DEMO_PASSWORD',''); key=_signing_key()
+    if len(password)<12 or not key:raise HTTPException(503,'로그인 설정이 완료되지 않았습니다.')
+    async with login_lock:
+        now=time.monotonic()
+        while login_attempts and now-login_attempts[0]>=60:login_attempts.popleft()
+        if len(login_attempts)>=20:raise HTTPException(429,'로그인 시도가 많습니다. 잠시 후 다시 시도해 주세요.')
+        login_attempts.append(now)
+    if not hmac.compare_digest(data.password.encode(),password.encode()):raise HTTPException(401,'비밀번호가 일치하지 않습니다.')
+    payload=base64.urlsafe_b64encode(json.dumps({'role':data.role,'exp':int(time.time())+3600,'nonce':secrets.token_hex(16)}).encode()).decode().rstrip('=')
+    return {'token':payload+'.'+hmac.new(key,payload.encode(),hashlib.sha256).hexdigest(),'role':data.role}
+
+@app.get('/api/auth/me')
+def demo_me(request:Request):
+    return {'role':request.state.role}
 
 def connect():
     return psycopg.connect(DATABASE_URL, row_factory=dict_row)
@@ -494,6 +548,16 @@ def report_movements(start: date, end: date, ingredient_id: int | None = Query(d
             WHERE {where} GROUP BY m.ingredient_id,i.name,m.unit_snapshot,m.reason
             ORDER BY i.name,m.unit_snapshot,m.reason''',params).fetchall()
     return {'items':items,'total':total,'page':page,'page_size':page_size,'summary':summary}
+
+@app.get('/api/reports/stock-consistency')
+def stock_consistency():
+    with connect() as db:
+        rows=db.execute('''SELECT i.id,i.name,i.unit,i.archived_at,i.stock,
+            COALESCE(SUM(l.remaining),0) AS lot_total,
+            i.stock-COALESCE(SUM(l.remaining),0) AS difference
+            FROM ingredients i LEFT JOIN inventory_lots l ON l.ingredient_id=i.id
+            GROUP BY i.id ORDER BY i.name,i.id''').fetchall()
+        return {'items':rows,'mismatch_count':sum(1 for row in rows if row['difference'] != 0)}
 
 @app.post('/api/ingredients/{ingredient_id}/receipts')
 def receipt(ingredient_id:int, data:Receipt):
