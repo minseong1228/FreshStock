@@ -276,3 +276,17 @@ input,select{caret-color:var(--green)}
 @media(max-width:480px){.ingredient-actions-line{gap:4px}.ingredient-threshold{font-size:12px;padding:4px}.ingredient-open b{font-size:16px}.ingredient-open small{font-size:14px}}
 .auth-screen{min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--bg)}
 .auth-form{width:min(100%,480px);display:grid;gap:16px}.auth-form h1{margin:0}.auth-form p{margin:0}.auth-form fieldset{display:flex;flex-wrap:wrap;gap:18px;border:0;padding:0;margin:0}.auth-form fieldset label{display:flex;flex-direction:row;align-items:center;gap:8px}.auth-form input[type=radio]{width:20px;min-height:20px;height:20px}.auth-form>label{display:grid;gap:8px}.auth-form .primary{min-height:50px}
+
+/* Login remains comfortably readable on desktop and compact screens. */
+.auth-form{width:min(100%,640px);padding:clamp(28px,5vw,56px);gap:22px}
+.auth-form h1{font-size:clamp(1.9rem,4vw,2.5rem);line-height:1.2}
+.auth-form p,.auth-form label,.auth-form legend{font-size:1.05rem;line-height:1.6}
+.auth-form fieldset{gap:16px 28px}.auth-form fieldset legend{font-weight:700;margin-bottom:10px}
+.auth-form fieldset label{min-height:44px;font-weight:600}
+.auth-form>label input{min-height:56px;font-size:1.1rem}
+.auth-form .primary{min-height:58px;font-size:1.1rem;font-weight:700}
+.auth-form .auth-back{justify-self:start;min-height:44px;padding:8px 0;border:0;background:transparent;color:var(--text);font-weight:700}
+.auth-form .auth-back:focus-visible{outline:3px solid #2d7653;outline-offset:3px}
+@media(max-width:480px){.auth-screen{padding:16px}.auth-form{padding:24px;gap:18px}.auth-form h1{font-size:1.8rem}}
+
+.auth-switch{min-height:48px;background:transparent;border:0;color:#21583e;font-weight:700;text-decoration:underline;text-underline-offset:4px}.auth-switch:focus-visible{outline:3px solid #2d7653;outline-offset:3px}

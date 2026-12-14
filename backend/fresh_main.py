@@ -31,9 +31,14 @@ async def lifespan(app):
         except asyncio.CancelledError: pass
 app = FastAPI(title="FreshStock API", lifespan=lifespan)
 origins = ["http://localhost:5173", "http://127.0.0.1:5173", "https://freshstock-ingredients-app.web.app", "https://freshstock-ingredients-app.firebaseapp.com"] + [x.strip() for x in os.getenv("CORS_ORIGINS", "").split(",") if x.strip()]
-class DemoLogin(BaseModel):
-    password: str = Field(min_length=1,max_length=256)
+class AccountLogin(BaseModel):
+    username: str = Field(min_length=3, max_length=40, pattern=r"^[A-Za-z0-9_.-]+$")
+    password: str = Field(min_length=1, max_length=256)
+
+class AccountRegister(AccountLogin):
+    password: str = Field(min_length=12, max_length=256)
     role: Literal['admin','staff']
+    admin_code: str = Field(default='', max_length=256)
 
 login_attempts=deque()
 login_lock=asyncio.Lock()
@@ -41,6 +46,19 @@ login_lock=asyncio.Lock()
 def _signing_key():
     key=os.getenv('AUTH_SIGNING_SECRET','')
     return key.encode() if len(key)>=32 else None
+
+def _password_hash(password):
+    salt=secrets.token_bytes(16)
+    digest=hashlib.pbkdf2_hmac('sha256',password.encode(),salt,600000)
+    return 'pbkdf2_sha256$600000$'+salt.hex()+'$'+digest.hex()
+
+def _password_matches(password,encoded):
+    try:
+        algorithm,rounds,salt,digest=encoded.split('$')
+        if algorithm!='pbkdf2_sha256' or int(rounds)!=600000:return False
+        actual=hashlib.pbkdf2_hmac('sha256',password.encode(),bytes.fromhex(salt),int(rounds)).hex()
+        return hmac.compare_digest(actual,digest)
+    except (ValueError,TypeError):return False
 
 def _valid_token(token):
     key=_signing_key()
@@ -50,41 +68,66 @@ def _valid_token(token):
         expected=hmac.new(key,payload.encode(),hashlib.sha256).hexdigest()
         if not hmac.compare_digest(sig,expected):return None
         data=json.loads(base64.urlsafe_b64decode(payload+'='*(-len(payload)%4)))
-        if data.get('role') not in ('admin','staff') or data.get('exp',0)<=time.time():return None
-        return data['role']
+        if not isinstance(data.get('sub'),int) or data.get('exp',0)<=time.time():return None
+        return data['sub']
     except (ValueError,TypeError,KeyError,binascii.Error):return None
 
-@app.middleware('http')
-async def protect_api(request:Request,call_next):
-    path=request.url.path
-    if request.method=='OPTIONS' or not path.startswith('/api/') or path=='/api/auth/login' or getattr(app.state,'test_bypass_auth',False):
-        return await call_next(request)
-    header=request.headers.get('Authorization','')
-    role=_valid_token(header[7:]) if header.startswith('Bearer ') else None
-    if not role:return JSONResponse(status_code=401,content={'detail':'로그인해 주세요.'})
-    admin_only=(request.method=='DELETE' and (re.fullmatch(r'/api/ingredients/\d+',path) or re.fullmatch(r'/api/storage/locations/\d+',path))) or (request.method in ('POST','PUT') and re.fullmatch(r'/api/ingredients/\d+/(unit|restore)',path)) or path=='/api/ingredients/archived'
-    if admin_only and role!='admin':return JSONResponse(status_code=403,content={'detail':'관리자만 사용할 수 있습니다.'})
-    request.state.role=role
-    return await call_next(request)
-
-app.add_middleware(CORSMiddleware,allow_origins=origins,allow_methods=['*'],allow_headers=['*'])
-
-@app.post('/api/auth/login')
-async def demo_login(data:DemoLogin):
-    password=os.getenv('AUTH_DEMO_PASSWORD',''); key=_signing_key()
-    if len(password)<12 or not key:raise HTTPException(503,'로그인 설정이 완료되지 않았습니다.')
+async def _limit_auth_attempts():
     async with login_lock:
         now=time.monotonic()
         while login_attempts and now-login_attempts[0]>=60:login_attempts.popleft()
         if len(login_attempts)>=20:raise HTTPException(429,'로그인 시도가 많습니다. 잠시 후 다시 시도해 주세요.')
         login_attempts.append(now)
-    if not hmac.compare_digest(data.password.encode(),password.encode()):raise HTTPException(401,'비밀번호가 일치하지 않습니다.')
-    payload=base64.urlsafe_b64encode(json.dumps({'role':data.role,'exp':int(time.time())+3600,'nonce':secrets.token_hex(16)}).encode()).decode().rstrip('=')
-    return {'token':payload+'.'+hmac.new(key,payload.encode(),hashlib.sha256).hexdigest(),'role':data.role}
+
+@app.middleware('http')
+async def protect_api(request:Request,call_next):
+    path=request.url.path
+    if request.method=='OPTIONS' or not path.startswith('/api/') or path in ('/api/auth/login','/api/auth/register') or getattr(app.state,'test_bypass_auth',False):
+        return await call_next(request)
+    header=request.headers.get('Authorization','')
+    user_id=_valid_token(header[7:]) if header.startswith('Bearer ') else None
+    if not user_id:return JSONResponse(status_code=401,content={'detail':'로그인해 주세요.'})
+    with connect() as db:
+        user=db.execute('SELECT id,username,role FROM app_users WHERE id=%s AND active=true',(user_id,)).fetchone()
+    if not user:return JSONResponse(status_code=401,content={'detail':'로그인해 주세요.'})
+    role=user['role']
+    admin_only=(request.method=='DELETE' and (re.fullmatch(r'/api/ingredients/\d+',path) or re.fullmatch(r'/api/storage/locations/\d+',path))) or (request.method in ('POST','PUT') and re.fullmatch(r'/api/ingredients/\d+/(unit|restore)',path)) or path=='/api/ingredients/archived'
+    if admin_only and role!='admin':return JSONResponse(status_code=403,content={'detail':'관리자만 사용할 수 있습니다.'})
+    request.state.role=role
+    request.state.username=user['username']
+    return await call_next(request)
+
+app.add_middleware(CORSMiddleware,allow_origins=origins,allow_methods=['*'],allow_headers=['*'])
+
+@app.post('/api/auth/register',status_code=201)
+async def register_user(data:AccountRegister):
+    await _limit_auth_attempts()
+    if data.role=='admin':
+        code=os.getenv('AUTH_ADMIN_CODE','')
+        if len(code)<16:raise HTTPException(503,'관리자 등록 설정이 완료되지 않았습니다.')
+        if not hmac.compare_digest(data.admin_code.encode(),code.encode()):raise HTTPException(403,'관리자 코드가 올바르지 않습니다.')
+    password_hash=await run_in_threadpool(_password_hash,data.password)
+    try:
+        with connect() as db:
+            db.execute('INSERT INTO app_users(username,password_hash,role) VALUES (%s,%s,%s)',(data.username.lower(),password_hash,data.role))
+    except psycopg.errors.UniqueViolation:
+        raise HTTPException(409,'이미 사용 중인 아이디입니다.')
+    return {'message':'계정이 생성되었습니다. 로그인해 주세요.'}
+
+@app.post('/api/auth/login')
+async def login_user(data:AccountLogin):
+    key=_signing_key()
+    if not key:raise HTTPException(503,'로그인 설정이 완료되지 않았습니다.')
+    await _limit_auth_attempts()
+    with connect() as db:
+        user=db.execute('SELECT id,username,password_hash,role FROM app_users WHERE username=%s AND active=true',(data.username.lower(),)).fetchone()
+    if not user or not await run_in_threadpool(_password_matches,data.password,user['password_hash']):raise HTTPException(401,'아이디 또는 비밀번호가 일치하지 않습니다.')
+    payload=base64.urlsafe_b64encode(json.dumps({'sub':user['id'],'exp':int(time.time())+3600,'nonce':secrets.token_hex(16)}).encode()).decode().rstrip('=')
+    return {'token':payload+'.'+hmac.new(key,payload.encode(),hashlib.sha256).hexdigest(),'role':user['role'],'username':user['username']}
 
 @app.get('/api/auth/me')
-def demo_me(request:Request):
-    return {'role':request.state.role}
+def current_user(request:Request):
+    return {'role':request.state.role,'username':request.state.username}
 
 def connect():
     return psycopg.connect(DATABASE_URL, row_factory=dict_row)

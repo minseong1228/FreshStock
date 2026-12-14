@@ -187,20 +187,29 @@ def test_stock_consistency_detects_mismatch_without_modifying_stock():
         assert result['mismatch_count']==1 and result['items'][0]['difference']==-10
         with psycopg.connect(URL) as db: assert db.execute('SELECT stock FROM ingredients WHERE id=1').fetchone()[0]==190
 
-def test_demo_login_and_server_role_checks(monkeypatch):
-    monkeypatch.setenv('AUTH_DEMO_PASSWORD','test-password-12345')
+def test_account_login_and_server_role_checks(monkeypatch):
+    monkeypatch.setenv('AUTH_ADMIN_CODE','test-admin-code-12345')
     monkeypatch.setenv('AUTH_SIGNING_SECRET','test-signing-secret-longer-than-32-bytes')
     app.state.test_bypass_auth=False
     try:
         with TestClient(app) as c:
             assert c.get('/api/ingredients').status_code==401
-            assert c.post('/api/auth/login',json={'role':'staff','password':'wrong'}).status_code==401
-            staff=c.post('/api/auth/login',json={'role':'staff','password':'test-password-12345'}).json()['token']
-            admin=c.post('/api/auth/login',json={'role':'admin','password':'test-password-12345'}).json()['token']
+            staff_data={'username':'staff1','password':'strong-test-password','role':'staff'}
+            admin_data={'username':'admin1','password':'strong-test-password','role':'admin','admin_code':'test-admin-code-12345'}
+            assert c.post('/api/auth/register',json={**admin_data,'admin_code':'wrong'}).status_code==403
+            assert c.post('/api/auth/register',json=staff_data).status_code==201
+            assert c.post('/api/auth/register',json=staff_data).status_code==409
+            assert c.post('/api/auth/register',json=admin_data).status_code==201
+            assert c.post('/api/auth/login',json={'username':'staff1','password':'wrong'}).status_code==401
+            staff=c.post('/api/auth/login',json={'username':'staff1','password':'strong-test-password'}).json()['token']
+            admin=c.post('/api/auth/login',json={'username':'admin1','password':'strong-test-password'}).json()['token']
             assert c.get('/api/ingredients',headers={'Authorization':'Bearer '+staff}).status_code==200
             assert c.delete('/api/ingredients/1',headers={'Authorization':'Bearer '+staff}).status_code==403
             assert c.put('/api/ingredients/1/unit',headers={'Authorization':'Bearer '+staff},json={'new_unit':'개','expected_unit_revision':0}).status_code==403
             assert c.delete('/api/ingredients/1',headers={'Authorization':'Bearer '+admin}).status_code==200
+            with psycopg.connect(URL) as db:
+                stored=db.execute("SELECT password_hash FROM app_users WHERE username='staff1'").fetchone()[0]
+                assert stored.startswith('pbkdf2_sha256$') and 'strong-test-password' not in stored
     finally: app.state.test_bypass_auth=True
 
 def test_reports_filter_pagination_and_unit_separation():
