@@ -1,7 +1,7 @@
 -- FreshStock 인덱스 실행 계획 비교 스크립트 (시연·검증용)
 -- 사용법 (로컬 Docker):
 --   docker compose cp db/bench_explain.sql db:/tmp/bench_explain.sql
---   docker compose exec db psql -U freshstock -d freshstock -f /tmp/bench_explain.sql
+--   docker compose exec db psql -U freshstock -d freshstock -P pager=off -f /tmp/bench_explain.sql
 -- 하는 일:
 --   1) 성능 시험용 재료 1개와 재고 변동 이력 30,000건을 추가하고 ANALYZE 합니다.
 --   2) 같은 기간·정렬 조회를 인덱스 없이(트랜잭션 안에서 DROP 후 ROLLBACK) / 인덱스로 각각 EXPLAIN ANALYZE 합니다.
