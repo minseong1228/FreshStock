@@ -223,10 +223,138 @@ headers = {
     'Feature': ['기능 ID', '기능명', '상세 설명', '구분', '관련 요구사항 ID', '입력', '출력', '담당자', '비고'],
     'Function': ['함수 ID', '함수명', '함수 원형 (signature)', '설명', '관련 기능 ID', '사용 질의 ID', '반환값 · 오류 처리', '소스 파일', '비고'],
     'Query': ['질의 ID', '질의명', '유형', 'SQL 문', '관련 함수 ID', '사용 테이블', '트랜잭션 · 잠금', '인덱스 · 성능', '비고'],
-    'Test': ['테스트 ID', '관련 요구사항 ID', '테스트 상황', '실행 방법 (명령·절차)', '기대 결과', '실제 결과', '통과 여부', '비고']}
+    'Test': ['테스트 ID', '관련 요구사항 ID', '테스트 상황', '실행 방법 (명령·절차)', '기대 결과', '실제 결과', '통과 여부', '비고'],
+    'DataDictionary': ['테이블', '컬럼', '의미', '자료형', '키', 'NULL 허용', '기본값', '제약조건 (CHECK 등)', '비고']}
 widths = {'Requirement': [12, 8, 20, 60, 9, 14, 30], 'Feature': [12, 20, 40, 8, 14, 28, 22, 10, 20],
           'Function': [12, 26, 48, 30, 14, 30, 30, 22, 36], 'Query': [12, 22, 9, 90, 12, 26, 28, 48, 26],
-          'Test': [12, 18, 22, 44, 40, 40, 9, 26]}
+          'Test': [12, 18, 22, 44, 40, 40, 9, 26], 'DataDictionary': [26, 18, 44, 16, 30, 10, 16, 40, 34]}
+
+# ---- 데이터 사전: db/fresh_schema.sql의 최종 상태(ALTER 반영)를 파싱한다 ----
+TABLE_DESC = {
+    'ingredients': '식재료 기준 정보와 총 재고',
+    'storage_locations': '입고 시 선택하는 보관 위치 목록',
+    'inventory_lots': '입고 단위(로트)별 잔량과 유통기한',
+    'stock_adjustments': '재고 실사로 로트 잔량을 조정한 기록',
+    'stock_usages': '출고(사용) 요청 기록',
+    'usage_lot_allocations': '출고가 각 로트에서 차감한 양 (출고–로트 다대다 해소)',
+    'stock_movements': '모든 재고 변동의 원장 (입고·폐기·출고·취소·조정)',
+    'pickup_slots': '픽업 시간대 (호환용: 예약 화면은 제거, 테이블·API 유지)',
+    'reservations': '픽업 예약 (호환용)',
+    'reservation_lot_allocations': '예약이 각 로트에서 확보한 양 (호환용)',
+    'ingredient_unit_changes': '재료 단위 변경 이력',
+    'app_users': '로그인 계정과 역할',
+}
+COL_DESC = {
+    'id': '대리 기본키 (자동 증가)',
+    ('ingredients', 'name'): '재료 이름', ('ingredients', 'unit'): '수량 단위 (g, ml, 개 등)',
+    ('ingredients', 'stock'): '총 재고 = 유효 로트 잔량 합계 (의도적 파생 속성)', ('ingredients', 'threshold'): '재고 부족 판정 기준량',
+    ('ingredients', 'archived_at'): '삭제(보관 처리) 시각; NULL이면 사용 중', ('ingredients', 'unit_revision'): '단위 변경 버전 (동시 변경 감지용 낙관적 잠금)',
+    ('storage_locations', 'name'): '보관 위치 이름',
+    ('inventory_lots', 'ingredient_id'): '로트의 재료', ('inventory_lots', 'received_at'): '입고 시각 (FIFO 순서 기준)',
+    ('inventory_lots', 'expires_on'): '유통기한 (FEFO 순서 기준); NULL이면 기한 없음', ('inventory_lots', 'location'): '보관 위치 이름 (storage_locations.name 값)',
+    ('inventory_lots', 'initial_amount'): '입고 수량', ('inventory_lots', 'remaining'): '현재 잔량',
+    ('stock_adjustments', 'ingredient_id'): '조정한 재료', ('stock_adjustments', 'lot_id'): '조정한 로트',
+    ('stock_adjustments', 'before_amount'): '실사 전 로트 잔량', ('stock_adjustments', 'after_amount'): '실사로 확인한 잔량',
+    ('stock_adjustments', 'reason'): '조정 사유', 'request_key': '요청 키 (재시도 시 중복 처리 방지)', 'request_hash': '요청 내용 해시 (같은 키의 다른 내용 감지)',
+    'created_at': '기록 시각', 'unit_snapshot': '기록 당시 단위 (트리거 capture_history_unit가 채움)', 'note': '메모',
+    'status': '상태 (CONFIRMED 확정 / CANCELLED 취소)', 'cancelled_at': '취소 시각; 확정 상태면 NULL', 'policy': '로트 차감 순서 (FIFO 입고순 / FEFO 유통기한순)',
+    ('stock_usages', 'ingredient_id'): '출고한 재료', ('stock_usages', 'amount'): '출고 수량',
+    ('usage_lot_allocations', 'usage_id'): '출고', ('usage_lot_allocations', 'lot_id'): '차감한 로트', ('usage_lot_allocations', 'amount'): '이 로트에서 차감한 양',
+    ('stock_movements', 'ingredient_id'): '변동된 재료', ('stock_movements', 'lot_id'): '변동된 로트 (해당 시)', ('stock_movements', 'usage_id'): '관련 출고 (출고·취소 시)',
+    ('stock_movements', 'reservation_id'): '관련 예약 (예약·취소 시)', ('stock_movements', 'delta'): '재고 변화량 (+ 증가 / - 감소)',
+    ('stock_movements', 'reason'): '변동 유형',
+    ('pickup_slots', 'starts_at'): '픽업 시작 시각', ('pickup_slots', 'ends_at'): '픽업 종료 시각', ('pickup_slots', 'capacity'): '최대 예약 수', ('pickup_slots', 'reserved'): '확정된 예약 수',
+    ('reservations', 'slot_id'): '픽업 시간대', ('reservations', 'ingredient_id'): '예약한 재료', ('reservations', 'amount'): '예약 수량',
+    ('reservation_lot_allocations', 'reservation_id'): '예약', ('reservation_lot_allocations', 'lot_id'): '확보한 로트', ('reservation_lot_allocations', 'amount'): '이 로트에서 확보한 양',
+    ('ingredient_unit_changes', 'ingredient_id'): '단위를 바꾼 재료', ('ingredient_unit_changes', 'old_unit'): '변경 전 단위', ('ingredient_unit_changes', 'new_unit'): '변경 후 단위',
+    ('ingredient_unit_changes', 'old_stock'): '변경 시점 재고 (변경 전)', ('ingredient_unit_changes', 'new_stock'): '변경 시점 재고 (수량 환산 없음)',
+    ('ingredient_unit_changes', 'changed_at'): '변경 시각',
+    ('app_users', 'username'): '로그인 아이디', ('app_users', 'password_hash'): 'PBKDF2-SHA256 비밀번호 해시', ('app_users', 'role'): '역할 (admin 관리자 / staff 재고 담당자)',
+    ('app_users', 'active'): '계정 사용 여부',
+}
+COL_NOTE = {
+    ('ingredients', 'stock'): '로트를 바꾸는 트랜잭션이 재료 행을 잠그고 함께 갱신; 정합성 검사로 대조',
+    ('inventory_lots', 'location'): 'FK 아님: 응용 프로그램이 등록 위치인지 검증, 잔량 있는 위치는 삭제 거부',
+    ('stock_movements', 'reason'): '스키마 후반에서 CHECK를 교체해 RESERVE·RESERVE_CANCEL·ADJUSTMENT 추가',
+}
+KEYWORDS = ('NOT', 'NULL', 'PRIMARY', 'REFERENCES', 'UNIQUE', 'CHECK', 'DEFAULT', 'GENERATED')
+
+
+def split_top(body):
+    parts, depth, cur = [], 0, ''
+    for ch in body:
+        depth += (ch == '(') - (ch == ')')
+        if ch == ',' and depth == 0:
+            parts.append(cur.strip()); cur = ''
+        else:
+            cur += ch
+    return parts + ([cur.strip()] if cur.strip() else [])
+
+
+def checks_in(text):
+    out, i = [], 0
+    while (i := text.upper().find('CHECK', i)) >= 0:
+        j = text.index('(', i); depth = 0
+        for k in range(j, len(text)):
+            depth += (text[k] == '(') - (text[k] == ')')
+            if depth == 0:
+                out.append(text[j + 1:k]); i = k; break
+    return out
+
+
+def parse_column(table, d):
+    words = d.split()
+    name, typ = words[0], []
+    for w in words[1:]:
+        if w.upper().startswith(KEYWORDS):
+            break
+        typ.append(w)
+    up = d.upper()
+    keys = []
+    if 'PRIMARY KEY' in up:
+        keys.append('PK')
+    if m := re.search(r'REFERENCES\s+(\w+)\((\w+)\)', d):
+        keys.append(f'FK → {m[1]}.{m[2]}')
+    if re.search(r'\bUNIQUE\b', up):
+        keys.append('UNIQUE')
+    default = 'IDENTITY (자동 증가)' if 'IDENTITY' in up else (m[1] if (m := re.search(r"DEFAULT\s+('[^']*'|\S+)", d)) else '')
+    return {'table': table, 'col': name, 'type': ' '.join(typ), 'keys': keys, 'null': not ('NOT NULL' in up or 'PRIMARY KEY' in up),
+            'default': default, 'checks': checks_in(d)}
+
+
+def data_dictionary():
+    sql = (root / 'db/fresh_schema.sql').read_text(encoding='utf-8')
+    sql = re.sub(r'\$\$.*?\$\$', '', sql, flags=re.S)
+    tables, extra = {}, {}
+    for stmt in (s.strip() for s in sql.split(';')):
+        flat = ' '.join(stmt.split())
+        if m := re.match(r'CREATE TABLE (?:IF NOT EXISTS )?(\w+) \((.*)\)$', flat):
+            t = m[1]; tables[t] = []; extra[t] = []
+            for part in split_top(m[2]):
+                if part.upper().startswith('PRIMARY KEY'):
+                    cols = re.findall(r'\w+', part[part.index('(') + 1:])
+                    for c in tables[t]:
+                        if c['col'] in cols:
+                            c['keys'].insert(0, 'PK(복합)'); c['null'] = False
+                elif part.upper().startswith('CHECK'):
+                    extra[t].extend(checks_in(part))
+                else:
+                    tables[t].append(parse_column(t, part))
+        elif m := re.match(r'ALTER TABLE (\w+) ADD COLUMN (.*)$', flat):
+            tables[m[1]].append(parse_column(m[1], m[2]))
+        elif m := re.match(r'ALTER TABLE (\w+) ALTER COLUMN (\w+) SET NOT NULL$', flat):
+            next(c for c in tables[m[1]] if c['col'] == m[2])['null'] = False
+        elif m := re.match(r'ALTER TABLE (\w+) ADD CONSTRAINT \w+ CHECK\((\w+) (.*)\)$', flat):
+            c = next(c for c in tables[m[1]] if c['col'] == m[2])
+            c['checks'] = [f'{m[2]} {m[3]}']
+    rows = []
+    for t, cols in tables.items():
+        rows.append([t, '(테이블)', TABLE_DESC[t], '', '', '', '', '; '.join(extra[t]), ''])
+        for c in cols:
+            desc = COL_DESC.get((t, c['col'])) or COL_DESC.get(c['col'], '')
+            assert desc, f'설명 없음: {t}.{c["col"]}'
+            rows.append([t, c['col'], desc, c['type'], ', '.join(c['keys']), 'Y' if c['null'] else 'N', c['default'], '; '.join(c['checks']), COL_NOTE.get((t, c['col']), '')])
+    return rows
 wb = Workbook(); wb.remove(wb.active)
 for name, header in headers.items():
     s = wb.create_sheet(name); s.append([name + ' 명세']); s.append(header); s.append([]); s.freeze_panes = 'B4'
@@ -289,9 +417,18 @@ tests = [
 ]
 for n, (req, name, method, expected, actual) in enumerate(tests, 1):
     wb['Test'].append([f'TEST-{n:02}', req, name, run + method, expected, actual, '통과', f'{TEST_DATE} 격리 테스트 DB(fresh_test)'])
-wb['Test'].append([f'TEST-{len(tests) + 1:02}', 'REQ-07', '인덱스 성능 (실행 계획)', 'docker compose cp db/bench_explain.sql db:/tmp/bench_explain.sql; docker compose exec db psql -U freshstock -d freshstock -f /tmp/bench_explain.sql',
+wb['Test'].append([f'TEST-{len(tests) + 1:02}', 'REQ-07', '인덱스 성능 (실행 계획)', 'docker compose cp db/bench_explain.sql db:/tmp/bench_explain.sql; docker compose exec db psql -U freshstock -d freshstock -P pager=off -f /tmp/bench_explain.sql',
                    '변동 이력 3만 건에서 기간·최신순 20건 조회가 인덱스 사용 시 Index Scan으로 바뀌고 읽는 버퍼가 줄어듦',
                    '인덱스 없음: Seq Scan+Sort 4.813ms, 버퍼 310 → 인덱스: Index Scan 0.068ms, 버퍼 3', '통과', f'{TEST_DATE} 로컬 Docker PostgreSQL 16'])
+
+dd_rows = data_dictionary()
+dd = wb['DataDictionary']
+dd['A1'] = '데이터 사전 (db/fresh_schema.sql 최종 상태 기준; NULL 허용 Y/N)'
+for row in dd_rows:
+    dd.append(row)
+    if row[1] == '(테이블)':
+        for cell in dd[dd.max_row]:
+            cell.font = Font(bold=True); cell.fill = PatternFill('solid', fgColor='E3EFE7')
 
 for s in wb:
     for row in s.iter_rows(min_row=4):

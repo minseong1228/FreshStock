@@ -14,7 +14,7 @@ API: https://freshstock-api.onrender.com
 
 빈 `freshstock` 볼륨으로 처음 시작하면 PostgreSQL이 `db/fresh_schema.sql`(스키마)과 `db/fresh_seed.sql`(시연용 초기 데이터)을 순서대로 실행합니다. 초기 데이터에는 식재료 8종, 입고 로트 12개, 출고 7건(취소 1건 포함), 실사 1건이 들어 있으며, 날짜가 실행 시각 기준이라 당일 만료·임박·이미 만료(화면을 열면 자동 폐기)·부족 재고가 항상 함께 보입니다. 스키마와 초기 데이터를 처음부터 다시 만들려면 `docker compose down -v` 후 다시 `docker compose up --build`를 실행합니다. 종료는 `docker compose down`입니다. 비밀번호와 코드는 로컬 개발 전용이며 외부에 노출하지 마세요.
 
-인덱스 실행 계획 비교는 `docker compose cp db/bench_explain.sql db:/tmp/bench_explain.sql` 후 `docker compose exec db psql -U freshstock -d freshstock -f /tmp/bench_explain.sql`로 실행합니다 (PowerShell·bash 공통). 시험용 변동 이력 30,000건을 넣고 같은 조회를 인덱스 없이/있이 `EXPLAIN ANALYZE`한 뒤 시험 데이터를 삭제합니다.
+인덱스 실행 계획 비교는 `docker compose cp db/bench_explain.sql db:/tmp/bench_explain.sql` 후 `docker compose exec db psql -U freshstock -d freshstock -P pager=off -f /tmp/bench_explain.sql`로 실행합니다 (PowerShell·bash 공통, `-P pager=off`는 결과가 페이지 넘김 화면에서 멈추지 않게 합니다). 시험용 변동 이력 30,000건을 넣고 같은 조회를 인덱스 없이/있이 `EXPLAIN ANALYZE`한 뒤 시험 데이터를 삭제합니다.
 
 API 문서는 http://localhost:8000/docs 에서 확인합니다. 공개 서버는 Render 환경 변수 `DATABASE_URL`에 Supabase PostgreSQL 연결 정보를 보관합니다.
 

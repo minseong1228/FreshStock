@@ -106,7 +106,7 @@ docker compose exec db psql -U freshstock -d freshstock -c "SELECT id,stock FROM
 
 ```powershell
 docker compose cp db/bench_explain.sql db:/tmp/bench_explain.sql
-docker compose exec db psql -U freshstock -d freshstock -f /tmp/bench_explain.sql
+docker compose exec db psql -U freshstock -d freshstock -P pager=off -f /tmp/bench_explain.sql
 ```
 
 변동 이력 30,000건에서 같은 조회가 인덱스 없이 Seq Scan + Sort(버퍼 310)였다가 인덱스 사용 시 Index Scan(버퍼 3)으로 바뀌는 것을 보여 준다. 시험 데이터는 스크립트 끝에서 삭제된다.
