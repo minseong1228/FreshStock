@@ -232,7 +232,7 @@ input,select{caret-color:var(--green)}
 .quick-actions{display:flex;flex-wrap:wrap;gap:8px}
 .quick-actions button{min-height:44px;padding:8px 15px;border:1px solid #b5cbb8;border-radius:8px;background:var(--paper);color:var(--green);font-weight:700}
 .quick-actions button:hover{background:var(--wash)}
-.count-form{display:grid;gap:18px;max-width:800px}.count-current{margin:0}.count-current strong{color:var(--green);font-size:20px}
+.count-form{display:grid;gap:18px}.count-current{margin:0}.count-current strong{color:var(--green);font-size:20px}
 .use-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,360px);gap:20px;align-items:start}
 .use-layout .panel{min-width:0}.usage-preview h2{margin-bottom:18px}.preview-name{font-size:21px;font-weight:700}
 .preview-line,.preview-lots li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
@@ -290,3 +290,92 @@ input,select{caret-color:var(--green)}
 @media(max-width:480px){.auth-screen{padding:16px}.auth-form{padding:24px;gap:18px}.auth-form h1{font-size:1.8rem}}
 
 .auth-switch{min-height:48px;background:transparent;border:0;color:#21583e;font-weight:700;text-decoration:underline;text-underline-offset:4px}.auth-switch:focus-visible{outline:3px solid #2d7653;outline-offset:3px}
+
+/* Desktop navigation: increase type by 4pt while preserving the mobile layout. */
+@media(min-width:801px){
+ .app-shell .logo{font-size:calc(21px + 4pt)}
+ .app-sidebar .sidebar-label{font-size:calc(15px + 4pt)}
+ .app-sidebar .nav button{font-size:calc(17px + 4pt);white-space:normal;line-height:1.35}
+}
+
+/* Readable desktop workspace typography, without changing the mobile layout. */
+@media(min-width:801px){
+ .app-shell main,.app-shell footer{max-width:2200px;width:80%}
+ .app-shell main,.app-shell footer{font-size:calc(16px + 8pt)}
+ .app-shell main :is(button,input,select,textarea,summary){font-size:inherit}
+ .app-shell main :is(.title p,.section-heading p,.hint,.stock-info small,.policy small,.stock-toolbar label,.stock-toolbar span,.panel label,.form-grid label,.use-panel legend){font-size:calc(16px + 8pt)}
+ .app-shell main :is(.stock-info p,.stock-info p b){font-size:calc(17px + 8pt)}
+ .app-shell main :is(.badge,.ingredient-threshold){font-size:calc(14px + 8pt)}
+ .app-shell main :is(.title h1){font-size:calc(32px + 8pt)}
+ .app-shell main .dashboard-heading h1{font-size:calc(clamp(36px,4vw,48px) + 4pt)}
+ .app-shell main .overview strong{font-size:calc(36px + 4pt)}
+ .app-shell main :is(.section-heading h2,.panel h2,.quick-result h2,.fridge-shelf-heading h2){font-size:calc(22px + 8pt)}
+ .app-shell main .dashboard-grid .section-heading h2{font-size:calc(27px + 8pt)}
+ .app-shell main :is(.stock-info h2,.alert-group h3){font-size:calc(20px + 8pt)}
+ .app-shell main :is(.alert-group .attention-row b,.home-links b,.ingredient-open b,.fridge-lot-top strong){font-size:calc(18px + 8pt)}
+ .app-shell main :is(.alert-group .attention-row small,.home-links span,.ingredient-open small){font-size:calc(16px + 8pt)}
+ .app-shell main :is(.overview span,.dashboard-heading p){font-size:calc(17px + 8pt)}
+ .app-shell main :is(.overview p,.overview small,.fridge-expiry,.fridge-note,.fridge-shelf-heading>span){font-size:calc(15px + 8pt)}
+ .app-shell main :is(.alert-group .attention-row em,.fridge-link,.fridge-status){font-size:calc(14px + 8pt)}
+ .app-shell main :is(.fridge-amount,.count-current strong){font-size:calc(20px + 8pt)}
+ .app-shell main table{font-size:calc(16px + 8pt)}
+ .app-shell main th{font-size:calc(15px + 8pt)}
+ .app-shell main :is(input,select,summary,button){min-height:54px}
+ .app-shell main :is(.panel,.attention-panel){padding:32px}
+ .app-shell main :is(.fridge-cabinet,.fridge-config,.fridge-note,.assistant-answer,.assistant-action){max-width:none}
+ .app-shell main .stock-card{padding-top:28px;padding-bottom:28px}
+ .app-shell main :is(.fridge-lot,.policy button){padding:20px}
+ .app-shell main .fridge-lots{grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr))}
+ .app-shell main .use-layout{grid-template-columns:minmax(0,1fr) minmax(320px,400px)}
+}
+@media(min-width:801px) and (max-width:1000px){.app-shell main .use-layout{grid-template-columns:1fr}}
+@media(min-width:801px) and (max-width:1400px){.app-shell main,.app-shell footer{width:calc(100% - 48px)}}
+
+/* Larger entry and sign-in controls on desktop; mobile keeps its existing layout. */
+@media(min-width:801px){
+ .welcome-header{min-height:190px;padding:28px clamp(28px,4vw,88px);align-items:center}
+ .welcome-brand{font-size:36px;line-height:1.1}
+ .welcome-brand small{font-size:17px}
+ .welcome-header .welcome-search{max-width:900px}
+ .welcome-header .welcome-search input,.welcome-header .welcome-search button{min-height:68px;font-size:23px}
+ .welcome-header .welcome-search input{padding:14px 20px}
+ .welcome-header .welcome-search button{min-width:100px;padding:12px 20px}
+ .welcome-nav{gap:clamp(12px,1.5vw,32px);flex-wrap:wrap}
+ .welcome-nav button{min-height:60px;font-size:22px}
+ .auth-screen{padding:32px;grid-template-columns:minmax(0,1fr)}
+ .auth-form{width:min(100%,1280px);min-width:0;min-height:min(1100px,calc(100svh - 64px));align-content:center;padding:clamp(36px,5vw,80px);gap:28px}
+ .auth-form h1{font-size:clamp(2.5rem,4vw,3.25rem)}
+ .auth-form p,.auth-form label,.auth-form legend,.auth-form .auth-back,.auth-form .auth-switch{font-size:1.4rem}
+ .auth-form>label input{min-height:72px;font-size:1.4rem}
+ .auth-form .primary{min-height:76px;font-size:1.4rem}
+ .auth-form fieldset label{min-height:52px}
+}
+@media(min-width:1101px){
+ .welcome-header{grid-template-columns:minmax(160px,1fr) minmax(280px,900px) minmax(max-content,1fr)}
+}
+
+@media(min-width:801px){
+ .welcome-brand{font-size:clamp(42px,3vw,56px)}
+ .welcome-brand small{font-size:22px}
+ .welcome-nav button{font-size:clamp(26px,2vw,34px);min-height:76px;padding:12px 14px}
+ .welcome-header .welcome-search input,.welcome-header .welcome-search button{min-height:92px;font-size:28px}
+ .auth-form{align-content:start}
+ .auth-form :is(p,label,legend,.auth-back,.auth-switch){font-size:calc(1.4rem + 4pt)}
+ .auth-form :is(p,label,legend,.auth-back,.auth-switch){font-weight:500}
+}
+@media(min-width:801px) and (max-width:1400px){
+ .welcome-header{display:flex;flex-wrap:wrap}
+ .welcome-header .welcome-search{order:3;width:100%;max-width:none}
+}
+
+/* Fill the area below the header while retaining the full photograph. */
+@media(min-width:801px){
+ .welcome{background:#15251b}
+ .welcome-main{
+  background-color:#15251b;
+  background-image:linear-gradient(90deg,rgba(6,19,12,.58),rgba(6,19,12,.19) 72%),linear-gradient(0deg,rgba(6,19,12,.42),transparent 65%),url('/fresh-warehouse.png');
+  background-position:center,center,center;
+  background-size:cover,cover,100% 100%;
+  background-repeat:no-repeat;
+ }
+}
