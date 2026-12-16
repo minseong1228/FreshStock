@@ -4,7 +4,7 @@
 
 `docker compose`로 띄운 PostgreSQL 16 컨테이너 안에 별도 DB `fresh_test`를 만들어 실행했다. `backend/tests/test_fresh.py`는 테스트마다 public 스키마를 초기화하고 `db/fresh_schema.sql`로 다시 만들므로 절대 운영 DB에서 실행하면 안 된다.
 
-결과: **24 passed, 경고 1개** (Starlette 외부 라이브러리의 비권장 API 경고). 24개 중 예약 관련 7개는 웹 화면에서 제거한 호환용 예약 API를 대상으로 한다.
+결과: **26 passed, 경고 1개** (Starlette 외부 라이브러리의 비권장 API 경고). 26개 중 예약 관련 7개는 웹 화면에서 제거한 호환용 예약 API를 대상으로 한다.
 
 | 확인 | 준비·동작 | 자동 검증 결과 | 테스트 |
 |---|---|---|---|
@@ -16,6 +16,8 @@
 | 단위 변경 | 동시 단위 변경, 과거 이력 조회 | 오래된 버전 요청 거부, 과거 이력은 당시 단위(g) 유지 | `test_unit_change_keeps_numbers_and_preserves_history_units`, `test_simultaneous_unit_changes_reject_stale_version` |
 | 검색과 통계 | 동일 재료의 출고 10g, 20g | 날짜·재료·유형 필터 2건, 페이지 분리, 합계 -30g, 잘못된 날짜 거부 | `test_reports_filter_pagination_and_unit_separation` |
 | 계정과 역할 | 가입·로그인, 잘못된 관리자 코드, 중복 아이디, 담당자의 관리자 API 호출 | 403, 409, 담당자 관리자 API 403 | `test_account_login_and_server_role_checks` |
+| 잘못된 입력 (API) | 음수 수량, 지난 유통기한, 없는 위치·재료, 중복·빈 이름, 0 출고, 재고 초과 | 422/404/409로 거부, 재고·로트·출고·이력 변화 없음 | `test_invalid_api_inputs_are_rejected_without_changes` |
+| 무결성 제약 (DB) | SQL로 CHECK·FK·UNIQUE 위반 행 직접 입력 | CheckViolation 4건, ForeignKeyViolation 1건, UniqueViolation 1건, 데이터 변화 없음 | `test_db_constraints_reject_invalid_rows` |
 | 재고 정합성 | 총 재고와 로트 합계를 일부러 어긋나게 함 | 불일치 1건과 차이 표시, DB 변경 없음 | `test_stock_consistency_detects_mismatch_without_modifying_stock` |
 
 재현 방법은 README의 "데이터 일관성 검증"을 따른다.
