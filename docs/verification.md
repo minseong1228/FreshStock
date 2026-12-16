@@ -1,29 +1,57 @@
 # FreshStock 검증 기록
 
-## 격리된 PostgreSQL 자동 테스트 (2026-12-13)
+## 1. 격리된 PostgreSQL 자동 테스트 (2026-12-16)
 
-공개 DB가 아닌 별도 Docker PostgreSQL `fresh_test`에서 실행했다. `backend/tests/test_fresh.py`는 테스트 전 public 스키마를 초기화하므로 절대 운영 DB에서 실행하면 안 된다. 결과: **21 passed, 경고 1개**. 경고는 Starlette의 외부 라이브러리 비권장 API에 관한 것이다. 테스트에는 현재 웹에서 제거된 예약 API 테스트도 포함된다.
+`docker compose`로 띄운 PostgreSQL 16 컨테이너 안에 별도 DB `fresh_test`를 만들어 실행했다. `backend/tests/test_fresh.py`는 테스트마다 public 스키마를 초기화하고 `db/fresh_schema.sql`로 다시 만들므로 절대 운영 DB에서 실행하면 안 된다.
 
-| 확인 | 준비·동작 | 자동 검증 결과 |
-|---|---|---|
-| 동시 출고와 취소 | 200g에 각각 150g인 두 요청 | 성공 1건(201), 부족 1건(409); 취소 후 재고 200g, 중복 취소 거부 |
-| 강제 오류 롤백 | 변동 이력 INSERT에서 오류 발생 | 예외 후 재고가 오류 직전 190g으로 유지 |
-| FIFO/FEFO | 입고일과 유통기한이 다른 두 로트 | FIFO는 먼저 입고한 로트, FEFO는 먼저 만료되는 로트를 배정 |
-| 실사 강제 오류 | 조정 변동 이력 INSERT에서 오류 발생 | 로트 100g, 총 재고 200g 유지, 조정 이력 0건 |
-| 검색과 통계 | 동일 재료의 출고 10g, 20g | 날짜·재료·유형 필터 2건, 페이지 분리, 합계 -30g, 잘못된 날짜 거부 |
+결과: **24 passed, 경고 1개** (Starlette 외부 라이브러리의 비권장 API 경고). 24개 중 예약 관련 7개는 웹 화면에서 제거한 호환용 예약 API를 대상으로 한다.
 
-## 기간 조회 인덱스 실험 (2026-12-13)
+| 확인 | 준비·동작 | 자동 검증 결과 | 테스트 |
+|---|---|---|---|
+| 동시 출고와 취소 | 유효 재고 200g에 각각 150g인 두 요청을 동시에 전송 | 성공 1건(201), 부족 1건(409); 취소 후 재고 200g, 중복 취소 거부 | `test_concurrent_and_cancel` |
+| 재시도·강제 오류 롤백 | 같은 요청 키 재전송, 변동 이력 INSERT에서 오류 발생 | 재시도는 1건만 기록, 오류 후 재고가 오류 직전 190g으로 유지 | `test_retry_and_error_rollback` |
+| FIFO/FEFO | 입고일과 유통기한이 다른 두 로트 | FIFO는 먼저 입고한 로트, FEFO는 먼저 만료되는 로트를 배정 | `test_fifo_fefo` |
+| 실사 동시성·멱등성 | 같은 로트를 두 요청이 동시에 실사, 오래된 값으로 제출 | 1건만 성공, 변경된 상태의 제출은 409 | `test_simultaneous_counts_only_one_succeeds`, `test_count_is_audited_idempotent_and_rejects_stale_values` |
+| 실사 강제 오류 | 조정 변동 이력 INSERT에서 오류 발생 | 로트 100g, 총 재고 200g 유지, 조정 이력 0건 | `test_count_rolls_back_if_movement_fails` |
+| 단위 변경 | 동시 단위 변경, 과거 이력 조회 | 오래된 버전 요청 거부, 과거 이력은 당시 단위(g) 유지 | `test_unit_change_keeps_numbers_and_preserves_history_units`, `test_simultaneous_unit_changes_reject_stale_version` |
+| 검색과 통계 | 동일 재료의 출고 10g, 20g | 날짜·재료·유형 필터 2건, 페이지 분리, 합계 -30g, 잘못된 날짜 거부 | `test_reports_filter_pagination_and_unit_separation` |
+| 계정과 역할 | 가입·로그인, 잘못된 관리자 코드, 중복 아이디, 담당자의 관리자 API 호출 | 403, 409, 담당자 관리자 API 403 | `test_account_login_and_server_role_checks` |
+| 재고 정합성 | 총 재고와 로트 합계를 일부러 어긋나게 함 | 불일치 1건과 차이 표시, DB 변경 없음 | `test_stock_consistency_detects_mismatch_without_modifying_stock` |
 
-별도 Docker PostgreSQL 테스트 DB에 가상 변동 이력 30,000건을 추가하고 ANALYZE했다. 동일한 최근 1일·최신순 20건 조회를 각각 1회 측정했다. 기존 인덱스만 있을 때 Seq Scan + Sort, 실행 15.246ms, shared hit 316; 시험용 `(created_at DESC,id DESC)` 인덱스 추가 후 Index Scan, 실행 0.118ms, shared hit 3이었다. 단일 측정이며 캐시, 데이터 분포, 운영 환경에 따라 달라지므로 일반적인 속도 개선율로 단정하지 않는다. 두 측정 사이 인덱스 생성 외에 시험 데이터는 변경하지 않았다. 운영 DB에는 이 실험 데이터를 넣지 않았다.
+재현 방법은 README의 "데이터 일관성 검증"을 따른다.
 
-사용한 핵심 조회:
+## 2. 스키마·초기 데이터 재현 (2026-12-16)
+
+빈 Docker 볼륨에서 `docker compose up --build`로 시작했을 때 `01-schema.sql`(= `db/fresh_schema.sql`)과 `02-seed.sql`(= `db/fresh_seed.sql`)이 오류 없이 실행되었다.
+
+- 초기 데이터: 식재료 8종, 입고 로트 12개, 출고 7건(취소 1건), 실사 1건, 변동 이력 21건
+- 정합성 검사 API(`/api/reports/stock-consistency`): 불일치 0건
+- 재료 목록을 처음 조회하면 이미 만료된 대파 로트 1개가 자동 폐기(DISPOSE)되고, 계란·두부·대파·토마토가 부족 재고로 표시됨
+- 유통기한 알림: 당일 만료(TODAY) 1건, 3일 이내(SOON) 3건
+- 별도 설정 없이 담당자 가입·로그인 성공, 잘못된 관리자 코드 403, 올바른 코드(로컬 기본값)로 관리자 가입 201, 담당자의 보관 위치 삭제 403
+
+## 3. 기간 조회 인덱스 실험 (2026-12-16)
+
+`db/bench_explain.sql`로 재현한다. 로컬 Docker PostgreSQL 16에 시험용 변동 이력 30,000건(약 83일에 고르게 분포)을 추가하고 ANALYZE한 뒤, 같은 고정 기간(하루)·최신순 20건 조회를 비교했다. "인덱스 없음"은 트랜잭션 안에서 `idx_movements_created_id`를 DROP하고 측정한 뒤 ROLLBACK하여 실제 인덱스는 유지했다. 시험 데이터는 측정 후 삭제했다.
+
 ```sql
 SELECT id,created_at,ingredient_id,delta,reason FROM stock_movements
-WHERE created_at >= now()-interval '1 day' AND created_at < now()
+WHERE created_at >= timestamptz '2026-11-01 00:00+09' AND created_at < timestamptz '2026-11-02 00:00+09'
 ORDER BY created_at DESC,id DESC LIMIT 20;
 ```
-이 실험은 기간 필터와 정렬을 갖는 목록 부분을 대상으로 하며, 전체 API의 JOIN·COUNT·집계 및 다른 필터 조합까지 성능 향상을 입증하지 않는다. `now()`가 두 실행 사이 소폭 달라질 수 있다. 동일 고정 시각과 반복 측정은 후속 과제다.
 
-## 접근 권한 판단
+| 조건 | 실행 계획 | 읽은 버퍼 | 실행 시간 |
+|---|---|---|---|
+| `idx_movements_created_id` 없음 | Seq Scan(29,662행 필터로 제거) → top-N Sort → Limit | shared hit 310 | 4.813 ms |
+| `idx_movements_created_id (created_at DESC, id DESC)` | Index Scan → Limit (정렬 생략, 20행만 읽음) | shared hit 3 | 0.068 ms |
 
-현재 앱은 로그인과 서버 측 역할별 권한 검사가 없는 공개 시연용이다. 프런트엔드 메뉴나 CORS는 접근 제어가 아니며, 누구나 API에 접근할 수 있다. 따라서 실제 사용자 정보나 업무 데이터를 저장하지 않고 가상 데이터로만 시연한다. 과목 자료의 역할별 권한 검사와 비밀번호 해시는 충족하지 않는다. 실제 운영 또는 해당 항목을 필수로 평가하는 경우 인증, 비밀번호 해시 또는 검증된 인증 제공자, 서버 측 권한 검사 및 우회 테스트를 별도로 구현해야 한다.
+인덱스가 조회 조건과 정렬 순서를 모두 만족하므로 전체 스캔과 정렬 없이 필요한 20행만 읽는다. 시간은 캐시 상태에 따라 달라지므로 비교의 핵심 근거는 실행 계획과 읽은 버퍼 수다. 이 실험은 목록 조회 부분만 대상으로 하며 COUNT·집계 질의의 성능까지 보여 주지는 않는다.
+
+## 4. 접근 제어
+
+- 계정은 `app_users`에 저장하고, 비밀번호는 사용자별 무작위 salt와 PBKDF2-HMAC-SHA256(600,000회)로 해시한다.
+- 로그인하면 `AUTH_SIGNING_SECRET`으로 서명한 1시간짜리 토큰을 발급한다. 보호 API는 요청마다 토큰을 검증하고 DB에서 계정 활성 상태와 역할을 다시 조회한다.
+- 재료 삭제·복구, 단위 변경, 보관 위치 삭제, 보관 처리 재료 조회는 관리자만 사용할 수 있다. 서버가 검사하며 담당자 요청은 403으로 거부한다.
+- 관리자 가입에는 서버 환경변수 `AUTH_ADMIN_CODE`와 일치하는 코드가 필요하다.
+- 모든 SQL은 매개변수 바인딩(`%s`)으로 실행한다. 비밀값은 환경변수로 분리한다(`.env.example` 참고).
+- 미구현: 비밀번호 재설정, MFA, 관리자의 계정 관리 화면, 발급 토큰의 서버 측 즉시 폐기.
