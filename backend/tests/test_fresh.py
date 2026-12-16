@@ -225,6 +225,40 @@ def test_reports_filter_pagination_and_unit_separation():
         assert first['items'][0]['id'] != second['items'][0]['id']
         assert first['summary'][0]['amount']==-30 and first['summary'][0]['unit']=='g'
         assert c.get(f'/api/reports/movements?start={today}&end=2000-01-01').status_code==422
+def test_invalid_api_inputs_are_rejected_without_changes():
+    from datetime import date,timedelta
+    future=(date.today()+timedelta(days=10)).isoformat()
+    with TestClient(app) as c:
+        assert c.post('/api/ingredients/1/receipts',json={'amount':-5,'expires_on':future,'location':'냉장고'}).status_code==422
+        assert c.post('/api/ingredients/1/receipts',json={'amount':10,'expires_on':'2000-01-01','location':'냉장고'}).status_code==422
+        assert c.post('/api/ingredients/1/receipts',json={'amount':10,'expires_on':future,'location':'없는위치'}).status_code==422
+        assert c.post('/api/ingredients/999/receipts',json={'amount':10,'expires_on':future,'location':'냉장고'}).status_code==404
+        assert c.post('/api/ingredients',json={'name':'상추','unit':'g','threshold':0}).status_code==409
+        assert c.post('/api/ingredients',json={'name':'   ','unit':'g','threshold':0}).status_code==422
+    assert usage(0).status_code==422
+    assert usage(500).status_code==409
+    with psycopg.connect(URL) as db:
+        assert db.execute('SELECT stock FROM ingredients WHERE id=1').fetchone()[0]==200
+        assert db.execute('SELECT count(*) FROM inventory_lots').fetchone()[0]==2
+        assert db.execute('SELECT count(*) FROM stock_usages').fetchone()[0]==0
+        assert db.execute('SELECT count(*) FROM stock_movements').fetchone()[0]==0
+
+def test_db_constraints_reject_invalid_rows():
+    cases=[
+        (psycopg.errors.CheckViolation,"INSERT INTO inventory_lots(ingredient_id,expires_on,location,initial_amount,remaining) VALUES (1,current_date+5,'냉장고',-1,0)"),
+        (psycopg.errors.CheckViolation,"UPDATE inventory_lots SET remaining=initial_amount+1 WHERE id=1"),
+        (psycopg.errors.CheckViolation,"UPDATE ingredients SET stock=-1 WHERE id=1"),
+        (psycopg.errors.CheckViolation,"INSERT INTO stock_usages(ingredient_id,amount,policy,request_key,request_hash) VALUES (1,10,'LIFO',gen_random_uuid(),'x')"),
+        (psycopg.errors.ForeignKeyViolation,"INSERT INTO inventory_lots(ingredient_id,expires_on,location,initial_amount,remaining) VALUES (999,current_date+5,'냉장고',10,10)"),
+        (psycopg.errors.UniqueViolation,"INSERT INTO ingredients(name,unit) VALUES ('상추','g')"),
+    ]
+    for error,sql in cases:
+        with psycopg.connect(URL) as db:
+            with pytest.raises(error): db.execute(sql)
+    with psycopg.connect(URL) as db:
+        assert db.execute('SELECT stock FROM ingredients WHERE id=1').fetchone()[0]==200
+        assert db.execute('SELECT count(*),sum(remaining) FROM inventory_lots').fetchone()==(2,200)
+
 def test_concurrent_and_cancel():
     with ThreadPoolExecutor(max_workers=2) as ex: r=list(ex.map(lambda _:usage(150),range(2)))
     assert sorted(x.status_code for x in r)==[201,409]
