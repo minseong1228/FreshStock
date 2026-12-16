@@ -7,9 +7,16 @@ API: https://freshstock-api.onrender.com
 
 ## 로컬 실행
 
-Docker Desktop을 실행한 뒤 이 폴더에서 `docker compose up --build`를 실행하고 http://localhost:5173 을 엽니다. 새 `freshstock` Docker 볼륨은 빈 데이터베이스로 시작합니다. 관리 화면에서 식재료를 등록하고 재고 화면에서 입고하세요. 종료는 `docker compose down`입니다. 비밀번호는 로컬 개발 전용이며 외부에 노출하지 마세요.
+1. Docker Desktop을 실행합니다.
+2. (선택) `.env.example`을 `.env`로 복사해 `AUTH_SIGNING_SECRET`, `AUTH_ADMIN_CODE`, `GEMINI_API_KEY`를 바꿉니다. `.env`가 없으면 `docker-compose.yml`의 로컬 시연용 기본값을 사용합니다. 기본 관리자 등록 코드는 `local-admin-code-2026`입니다.
+3. 이 폴더에서 `docker compose up --build`를 실행하고 http://localhost:5173 을 엽니다.
+4. 회원가입 화면에서 재고 담당자 계정과(코드 없이) 관리자 계정을(관리자 등록 코드 입력) 만들고 로그인합니다.
 
-새 데이터베이스의 구조는 `db/fresh_schema.sql`, 빈 초기 데이터는 `db/fresh_seed.sql`입니다. API 문서는 http://localhost:8000/docs 에서 확인합니다. 공개 서버는 Render 환경 변수 `DATABASE_URL`에 Supabase PostgreSQL 연결 정보를 보관합니다.
+빈 `freshstock` 볼륨으로 처음 시작하면 PostgreSQL이 `db/fresh_schema.sql`(스키마)과 `db/fresh_seed.sql`(시연용 초기 데이터)을 순서대로 실행합니다. 초기 데이터에는 식재료 8종, 입고 로트 12개, 출고 7건(취소 1건 포함), 실사 1건이 들어 있으며, 날짜가 실행 시각 기준이라 당일 만료·임박·이미 만료(화면을 열면 자동 폐기)·부족 재고가 항상 함께 보입니다. 스키마와 초기 데이터를 처음부터 다시 만들려면 `docker compose down -v` 후 다시 `docker compose up --build`를 실행합니다. 종료는 `docker compose down`입니다. 비밀번호와 코드는 로컬 개발 전용이며 외부에 노출하지 마세요.
+
+인덱스 실행 계획 비교는 `docker compose exec -T db psql -U freshstock -d freshstock < db/bench_explain.sql`로 실행합니다. 시험용 변동 이력 30,000건을 넣고 같은 조회를 인덱스 없이/있이 `EXPLAIN ANALYZE`한 뒤 시험 데이터를 삭제합니다.
+
+API 문서는 http://localhost:8000/docs 에서 확인합니다. 공개 서버는 Render 환경 변수 `DATABASE_URL`에 Supabase PostgreSQL 연결 정보를 보관합니다.
 
 ## 배포
 
@@ -17,7 +24,7 @@ Docker Desktop을 실행한 뒤 이 폴더에서 `docker compose up --build`를 
 
 ## 데이터 일관성 검증
 
-재료와 로트를 트랜잭션에서 잠가 동시 요청의 재고 중복 차감을 방지합니다. 요청 식별자로 재시도 중복을 막고, 취소 시 기존 로트별 사용량을 한 번만 복구합니다. 로컬에서 별도 테스트 DB에 `TEST_DATABASE_URL`을 지정하고 `backend` 폴더에서 `python -m pytest tests/test_fresh.py -q`를 실행하세요. 이 테스트는 지정된 DB의 public 스키마를 초기화하므로 운영 DB를 절대 사용하지 마세요.
+재료와 로트를 트랜잭션에서 잠가 동시 요청의 재고 중복 차감을 방지합니다. 요청 식별자로 재시도 중복을 막고, 취소 시 기존 로트별 사용량을 한 번만 복구합니다. 로컬에서 별도 테스트 DB에 `TEST_DATABASE_URL`을 지정하고 `backend` 폴더에서 `python -m pytest tests/test_fresh.py -q`를 실행하세요. 이 테스트는 지정된 DB의 public 스키마를 초기화하므로 운영 DB를 절대 사용하지 마세요. Docker 실행 중이라면 `docker compose exec db psql -U freshstock -c "CREATE DATABASE fresh_test"`로 테스트 DB를 만든 뒤 `TEST_DATABASE_URL=postgresql://freshstock:freshstock_local@localhost:5432/fresh_test`를 사용하면 됩니다.
 
 ## 계정 로그인과 역할
 

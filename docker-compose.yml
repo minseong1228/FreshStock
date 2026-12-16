@@ -21,6 +21,10 @@ services:
       dockerfile: Dockerfile.fresh
     environment:
       DATABASE_URL: postgresql://freshstock:freshstock_local@db:5432/freshstock
+      # 로컬 시연용 기본값입니다. .env 파일(.env.example 참고)에 값을 넣으면 그 값을 사용합니다.
+      AUTH_SIGNING_SECRET: ${AUTH_SIGNING_SECRET:-local-demo-signing-secret-0123456789abcdef}
+      AUTH_ADMIN_CODE: ${AUTH_ADMIN_CODE:-local-admin-code-2026}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     ports: ["8000:8000"]
     depends_on:
       db: {condition: service_healthy}
