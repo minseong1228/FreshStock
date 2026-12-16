@@ -289,7 +289,7 @@ tests = [
 ]
 for n, (req, name, method, expected, actual) in enumerate(tests, 1):
     wb['Test'].append([f'TEST-{n:02}', req, name, run + method, expected, actual, '통과', f'{TEST_DATE} 격리 테스트 DB(fresh_test)'])
-wb['Test'].append([f'TEST-{len(tests) + 1:02}', 'REQ-07', '인덱스 성능 (실행 계획)', 'docker compose exec -T db psql -U freshstock -d freshstock < db/bench_explain.sql',
+wb['Test'].append([f'TEST-{len(tests) + 1:02}', 'REQ-07', '인덱스 성능 (실행 계획)', 'docker compose cp db/bench_explain.sql db:/tmp/bench_explain.sql; docker compose exec db psql -U freshstock -d freshstock -f /tmp/bench_explain.sql',
                    '변동 이력 3만 건에서 기간·최신순 20건 조회가 인덱스 사용 시 Index Scan으로 바뀌고 읽는 버퍼가 줄어듦',
                    '인덱스 없음: Seq Scan+Sort 4.813ms, 버퍼 310 → 인덱스: Index Scan 0.068ms, 버퍼 3', '통과', f'{TEST_DATE} 로컬 Docker PostgreSQL 16'])
 
