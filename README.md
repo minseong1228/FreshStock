@@ -5,6 +5,17 @@
 공개 웹사이트: https://freshstock-ingredients-app.web.app
 API: https://freshstock-api.onrender.com
 
+## 제출 자료
+
+| 구분 | 파일 |
+|---|---|
+| 사용자 시나리오·시스템 구조 | `docs/FreshStock_user-scenario.md` |
+| ERD | `docs/FreshStock_erd.pdf` |
+| 요구사항·기능·질의·테스트 명세, 데이터 사전 | `docs/FreshStock_spec.xlsx` |
+| 검증 보고서·시연 절차 | `docs/verification.md`, `docs/demo.md` |
+| 발표자료 (시연 영상 포함) | `docs/presentation/FreshStock_발표자료.pptx` |
+| 발표자료 쉬운 버전 (식당 사용자 눈높이, 시연 영상 포함) | `docs/presentation/FreshStock_발표자료_쉬운버전.pptx` |
+
 ## 로컬 실행
 
 1. Docker Desktop을 실행합니다.
@@ -20,7 +31,7 @@ API 문서는 http://localhost:8000/docs 에서 확인합니다. 공개 서버�
 
 ## 배포
 
-프런트엔드를 빌드할 때 `VITE_API_URL=https://freshstock-api.onrender.com`으로 설정하고, `firebase deploy --only hosting --config firebase.new.json --project freshstock-ingredients-app`을 실행합니다. 무료 서버는 장시간 사용하지 않으면 잠들어 첫 응답이 늦어질 수 있습니다. 개별 계정으로 로그인하며 가상 데이터로 시연합니다.
+프런트엔드를 빌드할 때 `VITE_API_URL=https://freshstock-api.onrender.com`으로 설정하고, `firebase deploy --only hosting --config firebase.new.json --project freshstock-ingredients-app`을 실행합니다. 무료 서버는 장시간 사용하지 않으면 잠들어 첫 응답이 늦어질 수 있습니다. 개별 계정으로 로그인하며 가상 데이터로 시연합니다. 같은 코드를 학교 실습 서버(http://203.252.136.17:60101)에도 배포했으며, DB 접속 정보는 서버의 `.env`에만 둡니다.
 
 ## 데이터 일관성 검증
 
