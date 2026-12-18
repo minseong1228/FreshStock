@@ -5,12 +5,12 @@ services:
     environment:
       POSTGRES_DB: freshstock
       POSTGRES_USER: freshstock
-      POSTGRES_PASSWORD: freshstock_local
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env 파일을 먼저 만드세요 (python scripts/make_env.py)}
     ports: ["5432:5432"]
     volumes:
       - freshstock_data:/var/lib/postgresql/data
-      - ./db/fresh_schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
-      - ./db/fresh_seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./sql/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U freshstock -d freshstock"]
       interval: 3s
@@ -20,10 +20,10 @@ services:
       context: ./backend
       dockerfile: Dockerfile.fresh
     environment:
-      DATABASE_URL: postgresql://freshstock:freshstock_local@db:5432/freshstock
-      # 로컬 시연용 기본값입니다. .env 파일(.env.example 참고)에 값을 넣으면 그 값을 사용합니다.
-      AUTH_SIGNING_SECRET: ${AUTH_SIGNING_SECRET:-local-demo-signing-secret-0123456789abcdef}
-      AUTH_ADMIN_CODE: ${AUTH_ADMIN_CODE:-local-admin-code-2026}
+      DATABASE_URL: postgresql://freshstock:${POSTGRES_PASSWORD}@db:5432/freshstock
+      # 값은 .env 파일에서 읽습니다 (.env.example 참고, scripts/make_env.py로 생성).
+      AUTH_SIGNING_SECRET: ${AUTH_SIGNING_SECRET:?.env에 AUTH_SIGNING_SECRET이 필요합니다}
+      AUTH_ADMIN_CODE: ${AUTH_ADMIN_CODE:?.env에 AUTH_ADMIN_CODE가 필요합니다}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     ports: ["8000:8000"]
     depends_on:

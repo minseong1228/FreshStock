@@ -13,7 +13,7 @@ def setup():
     app.state.test_bypass_auth=True
     with psycopg.connect(URL,autocommit=True) as db:
         db.execute('DROP SCHEMA public CASCADE; CREATE SCHEMA public')
-        db.execute((Path(__file__).resolve().parents[2]/'db/fresh_schema.sql').read_text(encoding='utf-8'))
+        db.execute((Path(__file__).resolve().parents[2]/'sql/schema.sql').read_text(encoding='utf-8'))
         db.execute("INSERT INTO storage_locations(name) VALUES ('냉장고')")
         db.execute("INSERT INTO ingredients(name,unit,stock,threshold) VALUES ('상추','g',200,0)")
         db.execute("INSERT INTO inventory_lots(ingredient_id,received_at,expires_on,location,initial_amount,remaining) VALUES (1,now()-interval '2 days',(now() AT TIME ZONE 'Asia/Seoul')::date+20,'냉장고',100,100),(1,now()-interval '1 day',(now() AT TIME ZONE 'Asia/Seoul')::date+2,'냉장고',100,100)")

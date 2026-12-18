@@ -1,8 +1,8 @@
 -- FreshStock 시연용 초기 데이터 (가상 데이터)
--- docker compose의 빈 DB 초기화 시 fresh_schema.sql 다음에 자동 실행됩니다.
+-- docker compose의 빈 DB 초기화 시 schema.sql 다음에 자동 실행됩니다.
 -- 날짜는 실행 시각(Asia/Seoul) 기준 상대값이므로 언제 실행해도
 -- 임박·당일 만료·만료·부족 재고 상태가 함께 나타납니다.
--- 보관 위치(1층, 2층, 3층, 야채칸)는 fresh_schema.sql에서 생성합니다.
+-- 보관 위치(1층, 2층, 3층, 야채칸)는 schema.sql에서 생성합니다.
 -- 운영 DB에는 실행하지 마세요. (재료명 UNIQUE로 두 번 실행하면 실패합니다)
 BEGIN;
 

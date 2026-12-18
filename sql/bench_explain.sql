@@ -1,6 +1,6 @@
 -- FreshStock 인덱스 실행 계획 비교 스크립트 (시연·검증용)
 -- 사용법 (로컬 Docker):
---   docker compose cp db/bench_explain.sql db:/tmp/bench_explain.sql
+--   docker compose cp sql/bench_explain.sql db:/tmp/bench_explain.sql
 --   docker compose exec db psql -U freshstock -d freshstock -P pager=off -f /tmp/bench_explain.sql
 -- 하는 일:
 --   1) 성능 시험용 재료 1개와 재고 변동 이력 30,000건을 추가하고 ANALYZE 합니다.
@@ -24,7 +24,7 @@ COMMIT;
 ANALYZE stock_movements;
 SELECT count(*) AS stock_movements_rows FROM stock_movements;
 
--- 비교 대상: 재고 변동·통계 화면의 기간 조회 + 최신순 페이지 (QRY-046의 목록 부분)
+-- 비교 대상: 재고 변동·통계 화면의 기간 조회 + 최신순 페이지 (QRY-036)
 -- 시각을 고정해 두 실행이 같은 조건을 쓰도록 합니다.
 
 \echo '=== 2-a) 인덱스 idx_movements_created_id 없이 (DROP 후 ROLLBACK, 실제 삭제 안 됨) ==='
