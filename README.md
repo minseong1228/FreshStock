@@ -9,7 +9,7 @@
 
 ## 시연 동영상
 
-[FreshStock 시연 동영상 (자막 포함, 3분 54초)](https://github.com/minseong1228/FreshStock/raw/main/slides/FreshStock_%EC%8B%9C%EC%97%B0%EC%98%81%EC%83%81.mp4)
+[FreshStock 시연 동영상 (자막 포함, 3분 54초)](https://youtu.be/FS1VmVfeCOI)
 
 ## 저장소 구성
 
