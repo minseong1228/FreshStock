@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Header, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://freshstock:freshstock@localhost:5432/freshstock")
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://freshstock@localhost:5432/freshstock")
 
 @asynccontextmanager
 async def lifespan(app):

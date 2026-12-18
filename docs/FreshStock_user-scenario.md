@@ -1,6 +1,6 @@
 # FreshStock 사용자 시나리오 및 시스템 구조
 
-- 팀명: FreshStock / 개발: 이민성 (2022112024) / 문서 버전: v7
+- 팀명: FreshStock / 개발: 이민성 (2022112024) / 문서 버전: v8
 - 주제: 식재료 로트·유통기한 및 재고 관리
 - 범위: 식당의 가상 식재료 데이터. DB 사용자 계정 및 역할별 접근 제어와 재고 정합성 검사를 포함한다.
 
@@ -87,9 +87,9 @@ sequenceDiagram
 
 ## 시스템과 DB
 
-React + Vite, FastAPI, PostgreSQL을 사용한다. `app_users`는 사용자 계정·비밀번호 해시·역할, `ingredients`는 재료·총 재고, `inventory_lots`는 입고별 잔량과 기한, `storage_locations`는 보관 위치, `stock_usages`는 출고, `usage_lot_allocations`는 출고와 로트의 배정, `stock_movements`는 변동 이력, `stock_adjustments`는 실사, `ingredient_unit_changes`는 단위 변경을 저장한다. 각 테이블의 실제 PK·FK·UNIQUE·CHECK는 `db/fresh_schema.sql`을 기준으로 하며, 컬럼별 의미·자료형·키·NULL 허용·기본값·제약조건은 `FreshStock_spec.xlsx`의 DataDictionary 시트(데이터 사전)에 정리했다. 예약 기능은 웹 화면에서 제거했으나 과거 호환용 `pickup_slots`, `reservations`, `reservation_lot_allocations` 테이블과 API는 아직 남아 있다.
+React + Vite, FastAPI, PostgreSQL을 사용한다. `app_users`는 사용자 계정·비밀번호 해시·역할, `ingredients`는 재료·총 재고, `inventory_lots`는 입고별 잔량과 기한, `storage_locations`는 보관 위치, `stock_usages`는 출고, `usage_lot_allocations`는 출고와 로트의 배정, `stock_movements`는 변동 이력, `stock_adjustments`는 실사, `ingredient_unit_changes`는 단위 변경을 저장한다. 각 테이블의 실제 PK·FK·UNIQUE·CHECK는 `sql/schema.sql`을 기준으로 하며, 컬럼별 의미·자료형·키·NULL 허용·기본값·제약조건은 `FreshStock_spec.xlsx`의 DataDictionary 시트(데이터 사전)에 정리했다. 예약 기능은 웹 화면에서 제거했으나 과거 호환용 `pickup_slots`, `reservations`, `reservation_lot_allocations` 테이블과 API는 아직 남아 있다.
 
-정규화: 각 테이블의 비주요 속성은 기본키에만 함수적으로 종속하며 이행 종속이 없으므로 3NF를 만족한다. 함수 종속 예시는 `ingredients.id → name, unit, threshold`, `inventory_lots.id → ingredient_id, received_at, expires_on, location, initial_amount, remaining`, `(usage_id, lot_id) → amount`이다. 로트와 출고의 다대다 관계를 배정 테이블로 나눈다. `ingredients.stock`은 로트 잔량 합계를 저장하는 의도적 파생 속성이다. 재고 목록·부족 판정마다 로트를 집계하지 않도록 둔 것이며, 로트를 바꾸는 모든 트랜잭션에서 같은 재료 행을 잠그고 함께 갱신한다. DB 제약만으로 합계 일치를 강제할 수는 없으므로 정합성 검사(SC-06)와 롤백·동시성 테스트로 확인한다. `inventory_lots.location`은 `storage_locations.name`(UNIQUE)을 값으로 갖는 문자열이다. 다른 속성을 결정하지 않으므로 3NF 위반은 아니지만 FK가 없어 참조 무결성은 응용 프로그램이 검증한다(입고·로트 수정 시 등록 위치 확인, 잔량 있는 위치는 삭제 거부).
+정규화: 기준 정보·출고·배정 테이블의 비주요 속성은 후보키에만 함수적으로 종속하며 이행 종속이 없으므로 3NF를 만족한다. 기록용 테이블 `stock_movements`, `stock_adjustments`는 `lot_id`로 알 수 있는 `ingredient_id`를 함께 저장하는 의도적 비정규화다. 재료별 이력을 조인 없이 조회하기 위한 것이며, 로트의 재료는 바뀌지 않으므로 갱신 이상이 생기지 않는다. 함수 종속 예시는 `ingredients.id → name, unit, threshold`, `inventory_lots.id → ingredient_id, received_at, expires_on, location, initial_amount, remaining`, `(usage_id, lot_id) → amount`이다. 로트와 출고의 다대다 관계를 배정 테이블로 나눈다. `ingredients.stock`은 로트 잔량 합계를 저장하는 의도적 파생 속성이다. 재고 목록·부족 판정마다 로트를 집계하지 않도록 둔 것이며, 로트를 바꾸는 모든 트랜잭션에서 같은 재료 행을 잠그고 함께 갱신한다. DB 제약만으로 합계 일치를 강제할 수는 없으므로 정합성 검사(SC-06)와 롤백·동시성 테스트로 확인한다. `inventory_lots.location`은 `storage_locations.name`(UNIQUE)을 값으로 갖는 문자열이다. 다른 속성을 결정하지 않으므로 3NF 위반은 아니지만 FK가 없어 참조 무결성은 응용 프로그램이 검증한다(입고·로트 수정 시 등록 위치 확인, 잔량 있는 위치는 삭제 거부).
 
 입고·출고·취소·실사는 각각 DB 트랜잭션으로 처리하며 매개변수 바인딩을 사용한다. 격리 수준은 PostgreSQL 기본값인 READ COMMITTED를 사용하고, 갱신 손실은 `SELECT … FOR UPDATE` 행 잠금으로 막는다. 재고를 바꾸는 트랜잭션은 모두 재료 행을 먼저 잠근 뒤 로트를 입고·id 순으로 잠그므로 잠금 순서가 같아 교착 상태가 생기지 않는다(출고 취소는 출고 행을 먼저 잠그지만 출고 행을 잠그는 다른 트랜잭션은 없다). 같은 요청 키는 advisory lock과 UNIQUE 제약으로 한 번만 처리한다. 잠금 경합이 짧아 REPEATABLE READ·SERIALIZABLE에서 필요한 직렬화 실패 재시도 없이도 정합성을 지킬 수 있어 READ COMMITTED를 선택했다. 예상하지 못한 교착이 생기면 PostgreSQL이 한쪽을 롤백하고 응용 프로그램은 오류를 반환한다. 만료 로트 정리는 별도 트랜잭션이며 요청 실패와 독립적으로 커밋될 수 있다.
 
@@ -111,6 +111,6 @@ Docker 실행과 환경변수는 README를 따른다. 역할 분담: 이민성 1
 
 ## 검증과 발표 전 확인
 
-기존 격리 테스트 DB 기록에는 200g 재고에 대한 150g 동시 출고 2건 중 1건 성공·1건 재고 부족, 강제 오류 롤백 등이 기록되어 있다. 2026-12-16 Docker PostgreSQL 16의 격리 테스트 DB에서 인증·권한 및 정합성 테스트를 포함한 잘못된 입력·무결성 제약 테스트를 포함한 자동 테스트 26개가 통과했다(경고 1건). 상세 결과와 인덱스 실행 계획 비교는 `docs/verification.md`에 기록한다. 자동 테스트는 `public` 스키마를 초기화하므로 운영 DB가 아닌 별도 테스트 DB에서만 실행한다. 기존 시연 영상은 포함되지 않으며 발표 전에 실제 화면을 녹화해야 한다.
+기존 격리 테스트 DB 기록에는 200g 재고에 대한 150g 동시 출고 2건 중 1건 성공·1건 재고 부족, 강제 오류 롤백 등이 기록되어 있다. 2026-12-18 Docker PostgreSQL 16의 격리 테스트 DB에서 인증·권한, 정합성, 잘못된 입력, 무결성 제약을 포함한 자동 테스트 26개가 통과했다(경고 1건). 상세 결과와 인덱스 실행 계획 비교는 `docs/verification.md`에 기록한다. 자동 테스트는 `public` 스키마를 초기화하므로 운영 DB가 아닌 별도 테스트 DB에서만 실행한다. 시연 동영상 링크는 README에 있다.
 
-최종 시연에서는 정상 입고·출고와 결과, 잘못된 입력, 동시 출고와 오류 롤백, 스키마 생성·초기 데이터 입력·실행 절차를 보여준다. 동시 출고는 `scripts/demo_concurrent_usage.py`로 요청 2건을 동시에 보내 보여 주고, 실행 중 중단은 `docs/demo.md`의 절차대로 트랜잭션 도중 psql 세션을 강제 종료해 롤백을 보여 준다. 빈 DB에서 `docker compose up --build`를 실행하면 `db/fresh_schema.sql`과 시연용 초기 데이터 `db/fresh_seed.sql`(식재료 8종, 로트 12개, 출고 7건, 실사 1건)이 자동으로 입력된다. 인덱스 전후 실행 계획은 `db/bench_explain.sql`로 재현한다.
+최종 시연에서는 정상 입고·출고와 결과, 잘못된 입력, 동시 출고와 오류 롤백, 스키마 생성·초기 데이터 입력·실행 절차를 보여준다. 동시 출고는 `scripts/demo_concurrent_usage.py`로 요청 2건을 동시에 보내 보여 주고, 실행 중 중단은 `scripts/demo_rollback.py` 또는 `docs/demo.md`의 절차대로 트랜잭션 도중 psql 세션을 강제 종료해 롤백을 보여 준다. 빈 DB에서 `docker compose up --build`를 실행하면 `sql/schema.sql`과 시연용 초기 데이터 `sql/seed.sql`(식재료 8종, 로트 12개, 출고 7건, 실사 1건)이 자동으로 입력된다. 인덱스 전후 실행 계획은 `sql/bench_explain.sql`로 재현한다.

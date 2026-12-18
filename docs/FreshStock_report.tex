@@ -1,0 +1,569 @@
+% FreshStock 최종 보고서
+% 컴파일: docs 폴더에서 xelatex FreshStock_report.tex 를 두 번 실행 (Overleaf는 컴파일러를 XeLaTeX로 선택)
+% 필요한 파일: FreshStock_erd.pdf, images/*.png / 필요한 글꼴: 나눔명조, 나눔고딕, 나눔고딕코딩
+\documentclass[10pt,a4paper]{article}
+\usepackage[a4paper,margin=22mm]{geometry}
+\usepackage{fontspec}
+\usepackage{kotex}
+\setmainhangulfont{NanumMyeongjo}[BoldFont=NanumMyeongjoBold]
+\setsanshangulfont{NanumGothic}[BoldFont=NanumGothicBold]
+\setmonofont{NanumGothicCoding}[Scale=0.92]
+\setmonohangulfont{NanumGothicCoding}[Scale=0.92]
+\usepackage{graphicx,xcolor,array,longtable,booktabs,fancyvrb,float,enumitem,caption}
+\usepackage{tikz}
+\usetikzlibrary{positioning,shapes.geometric,arrows.meta}
+\usepackage[hidelinks]{hyperref}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\emergencystretch}{3em}
+\setlist{itemsep=2pt,topsep=3pt}
+\renewcommand{\arraystretch}{1.2}
+\renewcommand{\figurename}{그림}\renewcommand{\tablename}{표}\renewcommand{\contentsname}{목차}
+\definecolor{fs}{HTML}{1E4D2B}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\code}[1]{{\small\texttt{#1}}}
+\DefineVerbatimEnvironment{sql}{Verbatim}{fontsize=\small,frame=single,rulecolor=\color{gray},framesep=2mm}
+\hypersetup{pdftitle={FreshStock 최종 보고서},pdfauthor={이민성}}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries FreshStock: 식재료 로트·유통기한 재고 관리 시스템}\\[4mm]
+{\large 데이터베이스 텀프로젝트 최종 보고서}\\[3mm]
+팀 FreshStock (1인 팀) \quad 이민성 (2022112024)\\
+2026년 12월 18일
+\end{center}
+\tableofcontents
+\clearpage
+
+\section{개요}
+\subsection{주제와 목적}
+식당에서는 같은 재료라도 들어온 날과 유통기한이 다르다. 재료별 총량만 적는 장부로는 어느 묶음을 먼저 써야 하는지 알 수 없고, 두 사람이 동시에 출고를 기록하면 수량이 어긋날 수 있다. FreshStock은 입고 한 번을 하나의 \textbf{로트}로 저장하고, 입고순(FIFO)이나 유통기한순(FEFO)으로 로트를 차감하는 웹 응용이다. 재고 수량과 변동 이력을 하나의 트랜잭션으로 기록해 동시 요청이나 중단이 있어도 수량이 맞도록 하는 것이 목적이다.
+
+처음 주제는 도시락 재고와 픽업 예약이었으나 교수님 피드백을 받아 식재료 관리로 바꾸었다. 예약 화면은 제거했고, 예약 관련 테이블 3개와 API는 호환용으로 남아 있다.
+
+\subsection{주요 기능}
+\begin{itemize}
+\item 식재료·보관 위치 등록, 로트 단위 입고, 유통기한 임박·부족 재고 표시
+\item FIFO·FEFO 출고와 출고 취소, 재고 실사, 만료 로트 자동 폐기
+\item 기간·재료·유형별 변동 조회와 집계, 총 재고와 로트 합계의 정합성 검사
+\item 계정 로그인과 역할(재고 담당자·관리자)별 권한 검사
+\end{itemize}
+
+\begin{figure}[H]\centering
+\includegraphics[width=.47\linewidth]{images/screen_dashboard.png}\hfill
+\includegraphics[width=.47\linewidth]{images/screen_usage.png}
+\caption{운영 현황 화면(왼쪽)과 출고 화면(오른쪽)}
+\end{figure}
+
+\subsection{실행 환경}
+\begin{center}\begin{tabular}{@{}ll@{}}\toprule
+구분 & 사용 기술과 버전\\\midrule
+DBMS & PostgreSQL 16\\
+백엔드 & Python 3.12, FastAPI 0.115.12, psycopg 3.2.9\\
+프런트엔드 & Node.js 20, React 18.3.1, Vite 5.4.19 (JavaScript)\\
+로컬 실행 & Docker Compose (db, api, web 컨테이너 3개)\\
+배포 & 학교 실습 서버 / Firebase Hosting + Render + Supabase\\\bottomrule
+\end{tabular}\end{center}
+브라우저의 React 화면이 FastAPI의 REST API를 호출하고, FastAPI가 psycopg로 PostgreSQL에 접속한다. 브라우저는 DB에 직접 접속하지 않는다.
+
+\section{요구사항과 사용자 시나리오}
+\subsection{요구사항}
+전체 23개의 상세 업무 규칙은 \code{docs/FreshStock\_spec.xlsx}의 Requirement 시트에 있다. 아래는 핵심 요구사항이다.
+{\footnotesize
+\begin{longtable}{@{}lL{25mm}L{103mm}l@{}}\toprule
+\textbf{ID} & \textbf{요구사항} & \textbf{업무 규칙} & \textbf{시나리오}\\\midrule\endfirsthead
+\toprule \textbf{ID} & \textbf{요구사항} & \textbf{업무 규칙} & \textbf{시나리오}\\\midrule\endhead
+\bottomrule\endfoot
+\mbox{REQ-01} & 식재료 등록 & 이름·단위·부족 기준을 등록한다. 이름은 UNIQUE이며 같은 이름은 409, 공백 이름은 422로 거부한다. & SC-01\\
+\mbox{REQ-02} & 입고 처리 & 양수 수량, 오늘 이후 유통기한, 등록된 보관 위치로 로트를 만들고 총 재고 증가와 입고 이력을 한 트랜잭션에 기록한다. & SC-01\\
+\mbox{REQ-03} & FIFO·FEFO 출고 & 유효(미만료) 로트에서 FIFO 또는 FEFO 순으로 차감한다. 출고량은 유효 재고 이하여야 하고, 같은 요청 키의 재시도는 한 번만 기록하며, 동시 출고에도 재고가 음수가 되지 않는다. & SC-01·02\\
+\mbox{REQ-04} & 출고 취소 & 확정 출고만 한 번 취소할 수 있다. 로트별 배정량 중 아직 유효한 수량은 원래 로트로 복구하고, 만료된 수량은 폐기로 기록한다. & SC-04\\
+\mbox{REQ-05} & 재고 실사 & 로트의 확인 수량과 실제 수량·사유를 받는다. 확인 후 재고가 바뀌었으면 409로 거부하고, 로트·총 재고·실사·변동 이력을 한 트랜잭션에 기록한다. & SC-03\\
+\mbox{REQ-06} & 유통기한 임박 조회 & 오늘부터 3일 이내에 만료되는 잔량 있는 로트를 만료일 순으로 보여 준다. 오늘 만료는 TODAY로 표시한다. & SC-01\\
+\mbox{REQ-07} & 재고 변동 조회 & 기간·재료·변동 유형으로 이력을 검색하고 최신순/오래된순 정렬과 페이지네이션을 제공한다. & SC-04\\
+\mbox{REQ-09} & 단위 변경 & 관리자만 단위를 바꾼다. 수량은 환산하지 않고, 단위 버전으로 동시 변경을 거부하며, 과거 이력은 당시 단위를 유지한다. & SC-05\\
+\mbox{REQ-21} & 사용자 계정과 역할 검사 & 계정별 PBKDF2 해시 비밀번호와 역할을 저장하고, 보호 API마다 DB에서 계정 상태와 역할을 다시 확인한다. 관리자 가입은 별도 코드가 필요하다. & SC-05\\
+\mbox{REQ-22} & 재고 정합성 확인 & 재료별 총 재고(stock)와 로트 잔량 합계를 비교해 차이와 불일치 건수를 보여 준다. DB를 변경하지 않는다. & SC-06\\
+\mbox{REQ-23} & 만료 로트 자동 폐기 & 유통기한이 지난 로트의 잔량을 0으로 만들고 총 재고 차감과 폐기(DISPOSE) 이력을 남긴다. 재고 조회·출고 전에 별도 트랜잭션으로 실행한다. & SC-01·04\\
+\end{longtable}}
+
+\subsection{사용자 시나리오}
+\textbf{SC-01 입고와 출고.} 담당자는 식재료를 등록하고 수량·유통기한·보관 위치를 입력해 입고한다. 출고 화면에서 재료, 사용량, FIFO 또는 FEFO를 선택한다. 서버는 재료와 유효 로트를 잠그고 출고, 로트 배정, 변동 이력을 같은 트랜잭션에 저장한다. 성공하면 재고가 줄고 이력에서 확인할 수 있다.
+
+\textbf{SC-02 재고 부족과 동시 출고 (예외 상황).} 유효 재고가 200g인 재료에 서로 다른 두 요청이 150g씩 동시에 출고한다. 먼저 잠금을 얻은 요청만 성공하고, 다른 요청은 남은 50g을 확인한 뒤 ``사용 가능한 재고가 부족합니다''(409)로 거부된다. 재고는 음수가 되지 않는다.
+
+\textbf{SC-03 재고 실사.} 담당자가 화면에서 확인한 수량, 실제 수량, 사유를 입력한다. 확인한 뒤 재고가 바뀌었으면 409로 거부한다. 성공하면 로트, 총 재고, 실사 기록, 변동 이력을 함께 저장한다.
+
+\textbf{SC-04 출고 취소.} 확정된 출고를 한 번만 취소할 수 있다. 로트별 차감량을 기준으로 아직 유효한 수량은 원래 로트로 복구하고, 그 사이 기한이 지난 수량은 폐기로 기록한다.
+
+이 밖에 계정·역할 검사(SC-05)와 정합성 검사(SC-06)는 \code{docs/FreshStock\_user-scenario.md}에 있다.
+
+\subsection{유스케이스 다이어그램}
+\begin{figure}[H]\centering
+\begin{tikzpicture}[scale=.95,transform shape,uc/.style={ellipse,draw=fs,fill=fs!5,minimum width=48mm,minimum height=7.5mm,inner sep=1pt,font=\small},
+ person/.pic={\draw[thick] (0,.55) circle (.17) (0,.38)--(0,-.12) (-.27,.22)--(.27,.22) (0,-.12)--(-.23,-.5) (0,-.12)--(.23,-.5);}]
+\foreach \i/\t in {0/식재료·보관 위치 관리,1/로트 입고,2/{FIFO·FEFO 출고 및 취소},3/재고 실사,4/냉장고·유통기한 확인,5/변동 검색·통계,6/계정 생성·로그인,7/재고 정합성 확인}
+ \node[uc] (u\i) at (0,-.95*\i) {\t};
+\foreach \i/\t in {0/{재료 삭제·복구},1/단위 변경,2/보관 위치 삭제}
+ \node[uc] (a\i) at (5.7,-2.1-1.2*\i) {\t};
+\draw[fs,thick] (-2.8,.95) rectangle (8.5,-7.2);
+\node[font=\bfseries] at (2.85,.65) {FreshStock};
+\pic at (-5.2,-3.1) {person}; \node[font=\small] at (-5.2,-3.9) {재고 담당자};
+\pic at (10.4,-3.1) {person}; \node[font=\small] at (10.4,-3.9) {관리자};
+\foreach \i in {0,...,7} \draw (-4.8,-3.1)--(u\i.west);
+\foreach \i in {0,...,2} \draw (10,-3.1)--(a\i.east);
+\draw[-{Triangle[open,length=3mm,width=3mm]}] (10.4,-4.2)--(10.4,-7.8)--(-5.2,-7.8)--(-5.2,-4.2);
+\node[font=\footnotesize,fill=white] at (2.85,-7.8) {일반화: 관리자는 담당자의 모든 기능을 사용한다};
+\end{tikzpicture}
+\caption{유스케이스 다이어그램}
+\end{figure}
+
+\subsection{출고 시퀀스 다이어그램}
+\begin{figure}[H]\centering
+\begin{tikzpicture}[scale=.95,transform shape,font=\small,>={Stealth[length=2mm]},h/.style={draw=fs,fill=fs!8,minimum width=27mm,minimum height=8mm}]
+\foreach \x/\n in {0/재고 담당자,4.7/React 화면,9.4/FastAPI,14.1/PostgreSQL}{\node[h] at (\x,0) {\n};\draw[dashed,gray] (\x,-.4)--(\x,-11.1);}
+\newcommand{\msg}[4]{\draw[->] (#1,#3)--node[above,font=\footnotesize]{#4}(#2,#3);}
+\newcommand{\ret}[4]{\draw[->,dashed] (#1,#3)--node[above,font=\footnotesize]{#4}(#2,#3);}
+\msg{0}{4.7}{-1.2}{재료·수량·정책 선택}
+\msg{4.7}{9.4}{-1.9}{POST /api/usages + 요청 키}
+\msg{9.4}{14.1}{-2.6}{BEGIN, 요청 키 잠금}
+\msg{9.4}{14.1}{-3.3}{재료 행 FOR UPDATE}
+\msg{9.4}{14.1}{-4.0}{유효 로트 FOR UPDATE}
+\ret{14.1}{9.4}{-4.7}{로트별 잔량}
+\draw[gray] (-1.4,-5.1) rectangle (15.6,-10.9);
+\node[anchor=north west,font=\footnotesize\bfseries] at (-1.4,-5.1) {alt [유효 재고 충분]};
+\msg{9.4}{14.1}{-6.1}{출고·배정·이력·재고 저장}
+\msg{9.4}{14.1}{-6.8}{COMMIT}
+\ret{9.4}{4.7}{-7.4}{201 출고 확정}
+\ret{4.7}{0}{-7.9}{줄어든 재고 표시}
+\draw[gray,dashed] (-1.4,-8.3)--(15.6,-8.3);
+\node[anchor=north west,font=\footnotesize\bfseries] at (-1.4,-8.3) {[재고 부족 또는 오류]};
+\msg{9.4}{14.1}{-9.2}{ROLLBACK}
+\ret{9.4}{4.7}{-9.8}{409 (재고 부족)}
+\ret{4.7}{0}{-10.4}{실패 안내}
+\end{tikzpicture}
+\caption{출고 시퀀스 다이어그램}
+\end{figure}
+
+\section{데이터베이스 설계}
+\subsection{ERD}
+테이블은 12개, 컬럼은 82개다. 핵심 테이블 8개는 그림~\ref{fig:erd}, 호환용 예약 테이블 3개는 그림~\ref{fig:erd2}에 있다. 계정 테이블 \code{app\_users}는 다른 테이블과 FK 관계가 없다. 원본은 \code{docs/FreshStock\_erd.pdf}다.
+\begin{figure}[H]\centering
+\includegraphics[page=1,angle=90,height=.76\textheight,trim=20 125 20 60,clip]{FreshStock_erd.pdf}
+\caption{ERD: 핵심 테이블}\label{fig:erd}
+\end{figure}
+\begin{figure}[H]\centering
+\includegraphics[page=2,width=.95\linewidth,trim=20 360 200 80,clip]{FreshStock_erd.pdf}
+\caption{ERD: 호환용 예약 테이블 (회색은 그림~\ref{fig:erd}의 테이블)}\label{fig:erd2}
+\end{figure}
+
+\subsection{테이블별 컬럼·타입·제약조건}
+아래 표는 \code{sql/schema.sql}의 최종 상태다. ``NULL'' 열의 N은 \code{NOT NULL}이고, 모든 기본키 \code{id}는 \code{GENERATED ALWAYS AS IDENTITY}다.
+\paragraph{ingredients}\mbox{} 식재료 기준 정보와 총 재고
+{\footnotesize
+\begin{longtable}{@{}L{28mm}L{22mm}L{27mm}cL{19mm}L{37mm}@{}}\toprule
+\textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endfirsthead
+\toprule \textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endhead
+\bottomrule\endfoot
+id & bigint & PK & N & IDENTITY & \\
+name & text & UNIQUE & N &  & {\scriptsize\ttfamily length(\allowbreak{}trim(\allowbreak{}name))>0}\\
+unit & text &  & N &  & {\scriptsize\ttfamily length(\allowbreak{}trim(\allowbreak{}unit))>0}\\
+stock & numeric(\allowbreak{}12,\allowbreak{}2) &  & N & {\scriptsize\ttfamily 0} & {\scriptsize\ttfamily stock>=0}\\
+threshold & numeric(\allowbreak{}12,\allowbreak{}2) &  & N & {\scriptsize\ttfamily 0} & {\scriptsize\ttfamily threshold>=0}\\
+archived\_\allowbreak{}at & timestamptz &  & Y &  & \\
+unit\_\allowbreak{}revision & integer &  & N & {\scriptsize\ttfamily 0} & {\scriptsize\ttfamily unit\_\allowbreak{}revision>=0}\\
+\end{longtable}}
+\paragraph{storage\_locations}\mbox{} 입고 시 선택하는 보관 위치 목록
+{\footnotesize
+\begin{longtable}{@{}L{28mm}L{22mm}L{27mm}cL{19mm}L{37mm}@{}}\toprule
+\textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endfirsthead
+\toprule \textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endhead
+\bottomrule\endfoot
+id & bigint & PK & N & IDENTITY & \\
+name & text & UNIQUE & N &  & {\scriptsize\ttfamily length(\allowbreak{}trim(\allowbreak{}name))>0}\\
+\end{longtable}}
+\paragraph{inventory\_lots}\mbox{} 입고 단위(로트)별 잔량과 유통기한
+{\footnotesize
+\begin{longtable}{@{}L{28mm}L{22mm}L{27mm}cL{19mm}L{37mm}@{}}\toprule
+\textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endfirsthead
+\toprule \textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endhead
+\bottomrule\endfoot
+id & bigint & PK & N & IDENTITY & \\
+ingredient\_\allowbreak{}id & bigint & FK $\rightarrow$ ingredients.id & N &  & \\
+received\_\allowbreak{}at & timestamptz &  & N & {\scriptsize\ttfamily now(\allowbreak{})} & \\
+expires\_\allowbreak{}on & date &  & Y &  & \\
+location & text &  & N &  & {\scriptsize\ttfamily length(\allowbreak{}trim(\allowbreak{}location))>0}\\
+initial\_\allowbreak{}amount & numeric(\allowbreak{}12,\allowbreak{}2) &  & N &  & {\scriptsize\ttfamily initial\_\allowbreak{}amount>0}\\
+remaining & numeric(\allowbreak{}12,\allowbreak{}2) &  & N &  & {\scriptsize\ttfamily remaining>=0 AND remaining<=initial\_\allowbreak{}amount}\\
+\end{longtable}}
+\paragraph{stock\_adjustments}\mbox{} 재고 실사로 로트 잔량을 조정한 기록
+{\footnotesize
+\begin{longtable}{@{}L{28mm}L{22mm}L{27mm}cL{19mm}L{37mm}@{}}\toprule
+\textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endfirsthead
+\toprule \textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endhead
+\bottomrule\endfoot
+id & bigint & PK & N & IDENTITY & \\
+ingredient\_\allowbreak{}id & bigint & FK $\rightarrow$ ingredients.id & N &  & \\
+lot\_\allowbreak{}id & bigint & FK $\rightarrow$ inventory\_\allowbreak{}lots.id & N &  & \\
+before\_\allowbreak{}amount & numeric(\allowbreak{}12,\allowbreak{}2) &  & N &  & {\scriptsize\ttfamily before\_\allowbreak{}amount>=0}\\
+after\_\allowbreak{}amount & numeric(\allowbreak{}12,\allowbreak{}2) &  & N &  & {\scriptsize\ttfamily after\_\allowbreak{}amount>=0}\\
+reason & text &  & N &  & {\scriptsize\ttfamily length(\allowbreak{}trim(\allowbreak{}reason))>0}\\
+request\_\allowbreak{}key & uuid & UNIQUE & N &  & \\
+request\_\allowbreak{}hash & text &  & N &  & \\
+created\_\allowbreak{}at & timestamptz &  & N & {\scriptsize\ttfamily now(\allowbreak{})} & \\
+unit\_\allowbreak{}snapshot & text &  & N &  & \\
+\end{longtable}}
+\paragraph{stock\_usages}\mbox{} 출고(사용) 요청 기록. 테이블 CHECK: \code{(status='CANCELLED')=(cancelled\_at IS NOT NULL)}
+{\footnotesize
+\begin{longtable}{@{}L{28mm}L{22mm}L{27mm}cL{19mm}L{37mm}@{}}\toprule
+\textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endfirsthead
+\toprule \textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endhead
+\bottomrule\endfoot
+id & bigint & PK & N & IDENTITY & \\
+ingredient\_\allowbreak{}id & bigint & FK $\rightarrow$ ingredients.id & N &  & \\
+amount & numeric(\allowbreak{}12,\allowbreak{}2) &  & N &  & {\scriptsize\ttfamily amount>0}\\
+policy & text &  & N &  & {\scriptsize\ttfamily policy IN (\allowbreak{}'FIFO',\allowbreak{}'FEFO')}\\
+request\_\allowbreak{}key & uuid & UNIQUE & N &  & \\
+request\_\allowbreak{}hash & text &  & N &  & \\
+note & text &  & N & {\scriptsize\ttfamily ''} & \\
+status & text &  & N & {\scriptsize\ttfamily 'CONFIRMED'} & {\scriptsize\ttfamily status IN (\allowbreak{}'CONFIRMED',\allowbreak{}'CANCELLED')}\\
+created\_\allowbreak{}at & timestamptz &  & N & {\scriptsize\ttfamily now(\allowbreak{})} & \\
+cancelled\_\allowbreak{}at & timestamptz &  & Y &  & \\
+unit\_\allowbreak{}snapshot & text &  & N &  & \\
+\end{longtable}}
+\paragraph{usage\_lot\_allocations}\mbox{} 출고가 각 로트에서 차감한 양 (출고–로트 다대다 해소)
+{\footnotesize
+\begin{longtable}{@{}L{28mm}L{22mm}L{27mm}cL{19mm}L{37mm}@{}}\toprule
+\textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endfirsthead
+\toprule \textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endhead
+\bottomrule\endfoot
+usage\_\allowbreak{}id & bigint & PK(\allowbreak{}복합),\allowbreak{} FK $\rightarrow$ stock\_\allowbreak{}usages.id & N &  & \\
+lot\_\allowbreak{}id & bigint & PK(\allowbreak{}복합),\allowbreak{} FK $\rightarrow$ inventory\_\allowbreak{}lots.id & N &  & \\
+amount & numeric(\allowbreak{}12,\allowbreak{}2) &  & N &  & {\scriptsize\ttfamily amount>0}\\
+\end{longtable}}
+\paragraph{stock\_movements}\mbox{} 모든 재고 변동의 원장 (입고·폐기·출고·취소·조정)
+{\footnotesize
+\begin{longtable}{@{}L{28mm}L{22mm}L{27mm}cL{19mm}L{37mm}@{}}\toprule
+\textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endfirsthead
+\toprule \textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endhead
+\bottomrule\endfoot
+id & bigint & PK & N & IDENTITY & \\
+ingredient\_\allowbreak{}id & bigint & FK $\rightarrow$ ingredients.id & N &  & \\
+lot\_\allowbreak{}id & bigint & FK $\rightarrow$ inventory\_\allowbreak{}lots.id & Y &  & \\
+usage\_\allowbreak{}id & bigint & FK $\rightarrow$ stock\_\allowbreak{}usages.id & Y &  & \\
+delta & numeric(\allowbreak{}12,\allowbreak{}2) &  & N &  & {\scriptsize\ttfamily delta<>0}\\
+reason & text &  & N &  & {\scriptsize\ttfamily reason IN (\allowbreak{}'RECEIPT',\allowbreak{}'DISPOSE',\allowbreak{}'USE',\allowbreak{}'USE\_\allowbreak{}CANCEL',\allowbreak{}'RESERVE',\allowbreak{}'RESERVE\_\allowbreak{}CANCEL',\allowbreak{}'ADJUSTMENT')}\\
+created\_\allowbreak{}at & timestamptz &  & N & {\scriptsize\ttfamily now(\allowbreak{})} & \\
+reservation\_\allowbreak{}id & bigint & FK $\rightarrow$ reservations.id & Y &  & \\
+unit\_\allowbreak{}snapshot & text &  & N &  & \\
+\end{longtable}}
+\paragraph{pickup\_slots}\mbox{} 픽업 시간대 (호환용: 예약 화면은 제거, 테이블·API 유지)
+{\footnotesize
+\begin{longtable}{@{}L{28mm}L{22mm}L{27mm}cL{19mm}L{37mm}@{}}\toprule
+\textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endfirsthead
+\toprule \textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endhead
+\bottomrule\endfoot
+id & bigint & PK & N & IDENTITY & \\
+starts\_\allowbreak{}at & timestamptz & UNIQUE & N &  & \\
+ends\_\allowbreak{}at & timestamptz &  & N &  & {\scriptsize\ttfamily ends\_\allowbreak{}at>starts\_\allowbreak{}at}\\
+capacity & integer &  & N &  & {\scriptsize\ttfamily capacity>0}\\
+reserved & integer &  & N & {\scriptsize\ttfamily 0} & {\scriptsize\ttfamily reserved>=0 AND reserved<=capacity}\\
+\end{longtable}}
+\paragraph{reservations}\mbox{} 픽업 예약 (호환용). 테이블 CHECK: \code{(status='CANCELLED')=(cancelled\_at IS NOT NULL)}
+{\footnotesize
+\begin{longtable}{@{}L{28mm}L{22mm}L{27mm}cL{19mm}L{37mm}@{}}\toprule
+\textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endfirsthead
+\toprule \textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endhead
+\bottomrule\endfoot
+id & bigint & PK & N & IDENTITY & \\
+slot\_\allowbreak{}id & bigint & FK $\rightarrow$ pickup\_\allowbreak{}slots.id & N &  & \\
+ingredient\_\allowbreak{}id & bigint & FK $\rightarrow$ ingredients.id & N &  & \\
+amount & numeric(\allowbreak{}12,\allowbreak{}2) &  & N &  & {\scriptsize\ttfamily amount>0}\\
+policy & text &  & N &  & {\scriptsize\ttfamily policy IN (\allowbreak{}'FIFO',\allowbreak{}'FEFO')}\\
+note & text &  & N & {\scriptsize\ttfamily ''} & \\
+request\_\allowbreak{}key & uuid & UNIQUE & N &  & \\
+request\_\allowbreak{}hash & text &  & N &  & \\
+status & text &  & N & {\scriptsize\ttfamily 'CONFIRMED'} & {\scriptsize\ttfamily status IN (\allowbreak{}'CONFIRMED',\allowbreak{}'CANCELLED')}\\
+created\_\allowbreak{}at & timestamptz &  & N & {\scriptsize\ttfamily now(\allowbreak{})} & \\
+cancelled\_\allowbreak{}at & timestamptz &  & Y &  & \\
+unit\_\allowbreak{}snapshot & text &  & N &  & \\
+\end{longtable}}
+\paragraph{reservation\_lot\_allocations}\mbox{} 예약이 각 로트에서 확보한 양 (호환용)
+{\footnotesize
+\begin{longtable}{@{}L{28mm}L{22mm}L{27mm}cL{19mm}L{37mm}@{}}\toprule
+\textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endfirsthead
+\toprule \textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endhead
+\bottomrule\endfoot
+reservation\_\allowbreak{}id & bigint & PK(\allowbreak{}복합),\allowbreak{} FK $\rightarrow$ reservations.id & N &  & \\
+lot\_\allowbreak{}id & bigint & PK(\allowbreak{}복합),\allowbreak{} FK $\rightarrow$ inventory\_\allowbreak{}lots.id & N &  & \\
+amount & numeric(\allowbreak{}12,\allowbreak{}2) &  & N &  & {\scriptsize\ttfamily amount>0}\\
+\end{longtable}}
+\paragraph{ingredient\_unit\_changes}\mbox{} 재료 단위 변경 이력
+{\footnotesize
+\begin{longtable}{@{}L{28mm}L{22mm}L{27mm}cL{19mm}L{37mm}@{}}\toprule
+\textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endfirsthead
+\toprule \textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endhead
+\bottomrule\endfoot
+id & bigint & PK & N & IDENTITY & \\
+ingredient\_\allowbreak{}id & bigint & FK $\rightarrow$ ingredients.id & N &  & \\
+old\_\allowbreak{}unit & text &  & N &  & \\
+new\_\allowbreak{}unit & text &  & N &  & \\
+old\_\allowbreak{}stock & numeric(\allowbreak{}12,\allowbreak{}2) &  & N &  & \\
+new\_\allowbreak{}stock & numeric(\allowbreak{}12,\allowbreak{}2) &  & N &  & \\
+changed\_\allowbreak{}at & timestamptz &  & N & {\scriptsize\ttfamily now(\allowbreak{})} & \\
+\end{longtable}}
+\paragraph{app\_users}\mbox{} 로그인 계정과 역할
+{\footnotesize
+\begin{longtable}{@{}L{28mm}L{22mm}L{27mm}cL{19mm}L{37mm}@{}}\toprule
+\textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endfirsthead
+\toprule \textbf{컬럼} & \textbf{타입} & \textbf{키} & \textbf{NULL} & \textbf{기본값} & \textbf{CHECK}\\\midrule\endhead
+\bottomrule\endfoot
+id & bigint & PK & N & IDENTITY & \\
+username & text & UNIQUE & N &  & {\scriptsize\ttfamily username \textasciitilde{} '\textasciicircum{}[a-z0-9\_\allowbreak{}.-]\{3,\allowbreak{}40\}\$'}\\
+password\_\allowbreak{}hash & text &  & N &  & {\scriptsize\ttfamily length(\allowbreak{}password\_\allowbreak{}hash)>0}\\
+role & text &  & N &  & {\scriptsize\ttfamily role IN (\allowbreak{}'admin',\allowbreak{}'staff')}\\
+active & boolean &  & N & {\scriptsize\ttfamily true} & \\
+created\_\allowbreak{}at & timestamptz &  & N & {\scriptsize\ttfamily now(\allowbreak{})} & \\
+\end{longtable}}
+
+\textbf{NULL 처리.} 값이 없는 것 자체가 의미를 가질 때만 NULL을 허용했다.
+\begin{itemize}
+\item \code{archived\_at}, \code{cancelled\_at}: NULL이면 각각 ``사용 중'', ``취소되지 않음''이다. 출고 상태와 취소 시각은 \code{CHECK((status='CANCELLED')=(cancelled\_at IS NOT NULL))}로 항상 일치시킨다.
+\item \code{expires\_on}: NULL이면 기한을 모르는 로트다. 현재 API는 입고할 때 유통기한을 반드시 받으므로 새 로트에는 NULL이 생기지 않고, 출고 질의는 NULL 로트를 쓰지 않는다.
+\item \code{stock\_movements}의 \code{lot\_id}, \code{usage\_id}, \code{reservation\_id}: 그 변동과 관련이 없는 FK는 NULL이다.
+\end{itemize}
+
+\subsection{정규화: 3NF를 만족하는 근거}
+모든 컬럼은 원자값이고(1NF), 복합 기본키를 쓰는 배정 테이블의 \code{amount}는 키 전체에 종속된다(2NF). 주요 함수 종속은 다음과 같다.
+\begin{itemize}
+\item \code{ingredients}: id $\rightarrow$ name, unit, stock, threshold, archived\_at, unit\_revision. \code{name}도 후보키다.
+\item \code{inventory\_lots}: id $\rightarrow$ ingredient\_id, received\_at, expires\_on, location, initial\_amount, remaining. 재료 이름이나 단위는 여기 두지 않고 \code{ingredients}에만 둔다.
+\item \code{stock\_usages}: id $\rightarrow$ 나머지 전부. \code{request\_key}도 후보키이므로 이를 통한 결정은 3NF를 해치지 않는다.
+\item \code{usage\_lot\_allocations}: (usage\_id, lot\_id) $\rightarrow$ amount. 출고와 로트의 다대다 관계를 이 테이블로 분해했다.
+\end{itemize}
+기준 정보 테이블(\code{ingredients}, \code{storage\_locations}, \code{inventory\_lots}, \code{app\_users})과 출고·배정 테이블은 기본키가 아닌 속성이 다른 비주요 속성을 결정하지 않으므로 3NF를 만족한다. 조회와 이력 보존을 위해 일부러 중복을 둔 곳은 다음과 같다.
+\begin{itemize}
+\item \textbf{\code{ingredient\_id} 중복}: \code{stock\_movements}와 \code{stock\_adjustments}는 \code{lot\_id}로 재료를 알 수 있는데도 \code{ingredient\_id}를 함께 저장한다. 엄격히 보면 lot\_id $\rightarrow$ ingredient\_id라는 이행 종속이므로 이 두 기록용 테이블은 의도적으로 비정규화한 것이다. 재료별 이력을 조인 없이 찾고(\code{idx\_movements\_ingredient\_created}) \code{lot\_id}가 NULL인 이력도 재료에 연결하기 위해서다. 기록은 추가만 하고 로트의 재료는 바뀌지 않으므로 갱신 이상이 생기지 않는다.
+\item \textbf{\code{ingredients.stock}}: 로트 잔량의 합을 저장한 파생 값이다. 로트를 바꾸는 모든 트랜잭션이 같은 재료 행을 잠그고 함께 갱신하며, 정합성 검사 질의로 합계를 대조한다. 호환용 \code{pickup\_slots.reserved}도 같은 성격의 파생 값이다.
+\item \textbf{\code{unit\_snapshot}}: 현재 단위가 아니라 기록 당시의 단위다. 단위를 바꾼 뒤에도 과거 이력이 변하지 않아야 하므로 중복이 아닌 별도의 사실이다.
+\end{itemize}
+\code{inventory\_lots.location}은 위치 이름을 문자열로 저장하며 FK가 없다. 등록된 위치인지는 응용 프로그램이 검사한다. 이는 설계의 한계로 7장에 적었다.
+
+\section{질의와 인덱스}
+\subsection{기능·함수·질의 대응}
+함수는 모두 \code{backend/fresh\_main.py}에 있고, 질의 69개의 전문은 spec.xlsx의 Query 시트에 있다.
+{\footnotesize
+\begin{longtable}{@{}L{50mm}L{57mm}L{36mm}@{}}\toprule
+\textbf{기능} & \textbf{함수} & \textbf{질의}\\\midrule\endfirsthead
+\toprule \textbf{기능} & \textbf{함수} & \textbf{질의}\\\midrule\endhead
+\bottomrule\endfoot
+FEAT-01 식재료 등록 & create\_\allowbreak{}ingredient & QRY-001\\
+FEAT-02 입고 처리 & receipt & QRY-002--006\\
+FEAT-03 FIFO·FEFO 출고 & create\_\allowbreak{}usage & QRY-007--015\\
+FEAT-04 출고 취소 & cancel\_\allowbreak{}usage & QRY-016--023\\
+FEAT-05 재고 실사 & count\_\allowbreak{}lot & QRY-024--033\\
+FEAT-06 유통기한 임박 조회 & alerts & QRY-034\\
+FEAT-07 재고 변동 조회, FEAT-08 재료별 집계 & report\_\allowbreak{}movements & QRY-035--037\\
+FEAT-09 단위 변경 & change\_\allowbreak{}ingredient\_\allowbreak{}unit & QRY-038--040\\
+FEAT-10 출고 이력 & list\_\allowbreak{}usages & QRY-041\\
+FEAT-11 냉장고 현황 & storage & QRY-042--043\\
+FEAT-12 입고 로트 조회 & lots & QRY-044\\
+FEAT-13 실사 이력 & adjustment\_\allowbreak{}history & QRY-045\\
+FEAT-14 로트 수정 & update\_\allowbreak{}lot & QRY-046--050\\
+FEAT-15 보관 위치 추가 & create\_\allowbreak{}storage\_\allowbreak{}location & QRY-051\\
+FEAT-16 보관 위치 삭제 & delete\_\allowbreak{}storage\_\allowbreak{}location & QRY-052--054\\
+FEAT-17 재고 현황 & ingredients & QRY-055\\
+FEAT-18 재고 변동 이력 & movements & QRY-056\\
+FEAT-19 보관 로트 조회 & storage\_\allowbreak{}lots & QRY-057\\
+FEAT-20 AI 검색과 질문 & interpret\_\allowbreak{}search & QRY-058--060\\
+FEAT-21 사용자 계정과 역할 검사 & register\_\allowbreak{}user / login\_\allowbreak{}user / protect\_\allowbreak{}api & QRY-061--063\\
+FEAT-22 재고 정합성 확인 & stock\_\allowbreak{}consistency & QRY-064\\
+FEAT-23 만료 로트 자동 폐기 & dispose\_\allowbreak{}expired & QRY-065--069\\
+\end{longtable}}
+
+\subsection{대표 SQL}
+\textbf{(1) FIFO·FEFO 로트 선택 (QRY-010).} 만료되지 않은 로트를 정책 순서로 읽으면서 잠근다.
+\begin{sql}
+SELECT * FROM inventory_lots
+WHERE ingredient_id = %s AND remaining > 0
+  AND expires_on >= (now() AT TIME ZONE 'Asia/Seoul')::date
+ORDER BY CASE WHEN %s = 'FEFO' THEN expires_on END, received_at, id
+FOR UPDATE;
+\end{sql}
+\textbf{(2) 기간 내 변동 집계 (QRY-037).} 단위가 다른 수량은 합치지 않는다.
+\begin{sql}
+SELECT m.ingredient_id, i.name, m.unit_snapshot AS unit, m.reason,
+       count(*) AS count, sum(m.delta) AS amount
+FROM stock_movements m JOIN ingredients i ON i.id = m.ingredient_id
+WHERE m.created_at >= %s AND m.created_at < %s
+GROUP BY m.ingredient_id, i.name, m.unit_snapshot, m.reason
+ORDER BY i.name, m.unit_snapshot, m.reason;
+\end{sql}
+\textbf{(3) 총 재고와 로트 합계 대조 (QRY-064).}
+\begin{sql}
+SELECT i.id, i.name, i.unit, i.archived_at, i.stock,
+       COALESCE(SUM(l.remaining), 0) AS lot_total,
+       i.stock - COALESCE(SUM(l.remaining), 0) AS difference
+FROM ingredients i LEFT JOIN inventory_lots l ON l.ingredient_id = i.id
+GROUP BY i.id ORDER BY i.name, i.id;
+\end{sql}
+
+\subsection{인덱스 설계}
+PK와 UNIQUE가 만드는 인덱스 외에 아래 인덱스를 두었다.
+\begin{center}\small\begin{tabular}{@{}L{48mm}L{62mm}L{48mm}@{}}\toprule
+인덱스 & 컬럼 & 목적\\\midrule
+\code{idx\_inventory\_lots\_fifo} & (ingredient\_id, received\_at, id) WHERE remaining$>$0 & 출고할 로트 찾기. 다 쓴 로트는 부분 인덱스에서 제외\\
+\code{idx\_inventory\_lots\_expiry} & (expires\_on) WHERE remaining$>$0 & 유통기한 임박·만료 로트 찾기\\
+\code{idx\_movements\_created\_id} & (created\_at DESC, id DESC) & 기간 조회와 최신순 정렬\\
+\code{idx\_movements\_ingredient\_created} & (ingredient\_id, created\_at DESC) & 재료별 변동 이력\\
+\code{idx\_stock\_usages\_created} & (created\_at DESC, id DESC) & 최근 출고 목록\\
+\code{idx\_reservations\_slot}, \code{idx\_reservations\_created} & (slot\_id, status), (created\_at DESC, id DESC) & 호환용 예약 조회\\\bottomrule
+\end{tabular}\end{center}
+
+\subsection{EXPLAIN 결과}
+변동 이력 30,000건을 추가하고 하루 기간을 최신순으로 20건 조회했다. 같은 조건에서 \code{idx\_movements\_created\_id}가 없을 때와 있을 때를 비교했다. 재현 스크립트는 \code{sql/bench\_explain.sql}이고 아래는 2026-12-18 실행 결과다.
+\begin{Verbatim}[fontsize=\footnotesize,frame=single,rulecolor=\color{gray},framesep=2mm,label=인덱스 없음]
+Limit (actual time=5.606..5.615 rows=20 loops=1)
+  Buffers: shared hit=310
+  ->  Sort (actual time=5.604..5.607 rows=20 loops=1)
+        Sort Key: created_at DESC, id DESC
+        Sort Method: top-N heapsort  Memory: 27kB
+        ->  Seq Scan on stock_movements (actual time=4.050..5.486 rows=360 loops=1)
+              Rows Removed by Filter: 29667
+Execution Time: 5.644 ms
+\end{Verbatim}
+\begin{Verbatim}[fontsize=\footnotesize,frame=single,rulecolor=\color{gray},framesep=2mm,label=인덱스 있음]
+Limit (actual time=0.028..0.040 rows=20 loops=1)
+  Buffers: shared hit=3
+  ->  Index Scan using idx_movements_created_id on stock_movements
+        (actual time=0.026..0.035 rows=20 loops=1)
+Execution Time: 0.107 ms
+\end{Verbatim}
+\begin{center}\begin{tabular}{@{}lllrr@{}}\toprule
+조건 & 측정일 & 실행 계획 & 버퍼 & 실행 시간\\\midrule
+인덱스 없음 & 12-16 & Seq Scan + Sort & 310 & 4.813 ms\\
+인덱스 있음 & 12-16 & Index Scan & 3 & 0.068 ms\\
+인덱스 없음 & 12-18 & Seq Scan + Sort & 310 & 5.644 ms\\
+인덱스 있음 & 12-18 & Index Scan & 3 & 0.107 ms\\\bottomrule
+\end{tabular}\end{center}
+인덱스가 조회 조건과 정렬 순서를 모두 만족하므로 전체를 읽고 정렬하지 않고 앞의 20행만 읽는다. 실행 시간은 측정할 때마다 달라지지만 읽은 버퍼 수는 두 번 모두 310에서 3으로 줄었다. 이 실험은 목록 조회만 대상으로 하며, 전체 건수나 집계 질의의 성능을 뜻하지는 않는다.
+
+\subsection{SQL 인젝션 방지}
+사용자가 입력한 값은 SQL 문자열에 이어 붙이지 않고 모두 psycopg의 매개변수(\code{\%s})로 전달한다. 값은 명령이 아니라 데이터로만 처리된다. 변동 조회처럼 조건이 달라지는 질의도 코드에 미리 적힌 조건 조각만 조합하고 값은 매개변수로 넣는다. 정렬 방향은 \code{newest}, \code{oldest} 두 값만 허용하고 코드가 \code{DESC}, \code{ASC}로 바꾼다. 입력의 형식과 범위는 그 전에 Pydantic이 검사한다.
+
+\section{트랜잭션과 동시성}
+\subsection{트랜잭션 범위}
+psycopg의 \code{with connect() as db:} 블록 하나가 트랜잭션 하나다. 정상으로 끝나면 COMMIT하고, 블록 안에서 예외가 나면 ROLLBACK한다.
+\begin{center}\small\begin{tabular}{@{}L{20mm}L{137mm}@{}}\toprule
+업무 & 한 트랜잭션에 포함되는 작업\\\midrule
+입고 & 위치 확인, 재료 잠금, 총 재고 증가, 로트 추가, 입고 이력 추가\\
+출고 & 요청 키 확인, 재료·로트 잠금, 출고 기록, 로트별 배정과 차감, 출고 이력, 총 재고 감소\\
+출고 취소 & 출고·재료·로트 잠금, 로트와 총 재고 복구, 취소(필요하면 폐기) 이력, 상태 변경\\
+재고 실사 & 요청 키 확인, 재료·로트 잠금, 확인 수량 비교, 실사 기록, 로트와 총 재고 조정, 조정 이력\\
+자동 폐기 & 만료 로트 잠금, 잔량 0, 총 재고 감소, 폐기 이력\\\bottomrule
+\end{tabular}\end{center}
+만료 로트 자동 폐기는 출고 요청 앞에서 별도 트랜잭션으로 실행한다. 따라서 그 뒤의 출고가 실패해도 이미 만료된 로트의 폐기는 유지된다.
+
+\subsection{격리 수준과 선택 이유}
+PostgreSQL의 기본값인 \textbf{READ COMMITTED}를 사용한다. 재고를 바꾸는 작업은 결과를 좌우하는 재료 행을 \code{FOR UPDATE}로 먼저 잠근다. 잠금을 기다린 트랜잭션은 앞 트랜잭션이 커밋한 최신 값을 읽으므로 이 수준에서도 중복 차감을 막을 수 있다. REPEATABLE READ나 SERIALIZABLE은 충돌할 때 직렬화 오류가 나므로 재시도 처리가 필요하다. 한 재료에 대한 짧은 작업에는 행 잠금이 더 단순하다고 판단했다.
+
+\subsection{갱신 손실 방지}
+\begin{itemize}
+\item \textbf{비관적 잠금}: 출고·입고·취소·실사는 모두 같은 재료 행을 잠근다. 재료가 같으면 차례로, 다르면 동시에 처리된다.
+\item \textbf{원자적 갱신}: \code{stock = stock - \%s}처럼 DB 안에서 계산한다. \code{CHECK(stock>=0)}과 \code{CHECK(remaining>=0)}이 마지막 방어선이다.
+\item \textbf{버전·수량 비교}: 실사는 화면에서 확인한 수량을, 단위 변경은 \code{unit\_revision}을 비교해 오래된 화면에서 온 요청을 409로 거부한다.
+\item \textbf{중복 요청 방지}: 요청마다 UUID 요청 키를 보낸다. 같은 키는 \code{pg\_advisory\_xact\_lock}으로 차례로 처리하고 \code{UNIQUE(request\_key)}로 한 번만 기록한다.
+\end{itemize}
+
+\subsection{교착 상태 처리}
+재고를 바꾸는 트랜잭션은 재료 행을 잠근 뒤 그 재료의 로트를 잠근다. 로트를 잠그기 전에 항상 재료 행을 먼저 얻으므로 같은 재료의 로트를 두고 서로 기다리지 않는다. 여러 재료를 한 번에 처리하는 자동 폐기는 재료 id 순서로 잠근다. 그래도 교착 상태가 생기면 PostgreSQL이 감지해 한쪽을 롤백하고 API는 오류를 반환한다. 응용 프로그램이 자동으로 재시도하지는 않으며, 사용자가 같은 요청 키로 다시 보내도 중복 출고는 생기지 않는다.
+
+\subsection{실패 시 롤백}
+트랜잭션 안에서 SQL 오류나 업무 규칙 위반이 생기면 그때까지의 변경이 모두 취소된다. DB 연결이 도중에 끊겨도 커밋하지 않은 변경은 PostgreSQL이 롤백한다. 두 경우 모두 6장에서 시험했다.
+
+\section{테스트 결과}
+\subsection{테스트 표}
+2026-12-18에 PostgreSQL 16의 격리된 테스트 DB에서 자동 테스트 26개를 실행해 \textbf{26개 모두 통과}했다. 이 중 7개는 호환용 예약 API를 대상으로 한다. 아래는 spec.xlsx Test 시트의 항목이다. 표의 T는 TEST의 줄임이며, T-12 이후는 Docker로 실행한 응용에서 확인했다.
+{\footnotesize
+\begin{longtable}{@{}lL{26mm}L{50mm}L{50mm}l@{}}\toprule
+\textbf{ID} & \textbf{상황} & \textbf{기대 결과} & \textbf{실제 결과} & \textbf{통과}\\\midrule\endfirsthead
+\toprule \textbf{ID} & \textbf{상황} & \textbf{기대 결과} & \textbf{실제 결과} & \textbf{통과}\\\midrule\endhead
+\bottomrule\endfoot
+T-01 & 동시 출고 & 유효 재고 200g에 150g 출고 2건 동시 요청 $\rightarrow$ 성공 1건,\allowbreak{} 부족 1건; 취소 후 200g & 201 1건,\allowbreak{} 409 1건; 취소 후 200g,\allowbreak{} 두 번째 취소 409 & 통과\\
+T-02 & 재시도와 오류 롤백 & 같은 요청 키 재시도는 1건만 기록,\allowbreak{} 다른 내용은 409; 이력 INSERT 오류 시 재고 유지 & 재시도 같은 ID,\allowbreak{} 다른 내용 409,\allowbreak{} 강제 오류 후 190g 유지 & 통과\\
+T-03 & FIFO·FEFO & FIFO는 먼저 입고한 로트,\allowbreak{} FEFO는 먼저 만료되는 로트에서 차감 & 정책별로 기대한 로트에 배정됨 & 통과\\
+T-04 & 실사 오류 롤백 & 조정 이력 INSERT 오류 시 로트·총 재고·실사 기록 모두 롤백 & 로트 100g,\allowbreak{} 총 200g,\allowbreak{} 조정 0건 & 통과\\
+T-05 & 검색과 집계 & 기간·재료·유형 필터 2건,\allowbreak{} 페이지 분리,\allowbreak{} 합계 -30g,\allowbreak{} 잘못된 기간 422 & 2건,\allowbreak{} 페이지별 1건,\allowbreak{} 합계 -30g,\allowbreak{} 422 & 통과\\
+T-06 & 단위 변경 & 수량 환산 없이 단위 변경,\allowbreak{} 과거 이력은 g 유지 & 재고 170 유지,\allowbreak{} 단위 개,\allowbreak{} 과거 이력 g & 통과\\
+T-07 & 가입·로그인·서버 권한 검사 & 미로그인 401,\allowbreak{} 잘못된 관리자 코드 403,\allowbreak{} 중복 아이디 409,\allowbreak{} 담당자의 관리자 API 403,\allowbreak{} 비밀번호 해시 저장 & 모든 응답 코드 일치,\allowbreak{} 저장값 pbkdf2\_\allowbreak{}sha256\$\ldots{} 형식 & 통과\\
+T-08 & 재고 불일치 감지 & 불일치 1건과 차이 표시,\allowbreak{} DB 변경 없음 & 불일치 1건 표시,\allowbreak{} 재고 값 변경 없음 & 통과\\
+T-09 & 잘못된 입력 (API) & 음수 수량·지난 유통기한·없는 위치 422,\allowbreak{} 없는 재료 404,\allowbreak{} 중복 이름 409,\allowbreak{} 빈 이름 422,\allowbreak{} 0 출고 422,\allowbreak{} 재고 초과 409; DB 변경 없음 & 모든 응답 코드 일치; 재고 200g,\allowbreak{} 로트 2개,\allowbreak{} 출고 0건,\allowbreak{} 변동 이력 0건 유지 & 통과\\
+T-10 & 무결성 제약 위반 (DB) & SQL 직접 실행 시 CHECK(\allowbreak{}음수 수량,\allowbreak{} 잔량\textgreater{}입고량,\allowbreak{} 음수 재고,\allowbreak{} 정책 LIFO)·FK(\allowbreak{}없는 재료)·UNIQUE(\allowbreak{}중복 이름) 위반 예외 & CheckViolation 4건,\allowbreak{} ForeignKeyViolation 1건,\allowbreak{} UniqueViolation 1건; 데이터 변경 없음 & 통과\\
+T-11 & 동시 실사 & 같은 로트에 같은 확인 수량으로 실사 2건 동시 제출 $\rightarrow$ 1건만 성공 & 201 1건,\allowbreak{} 409 1건 & 통과\\
+T-12 & 인덱스 성능 (실행 계획) & 변동 이력 3만 건에서 기간·최신순 20건 조회가 인덱스 사용 시 Index Scan으로 바뀌고 읽는 버퍼가 줄어듦 & 인덱스 없음: Seq Scan+Sort 5.644ms,\allowbreak{} 버퍼 310 $\rightarrow$ 인덱스: Index Scan 0.107ms,\allowbreak{} 버퍼 3 & 통과\\
+T-13 & 정상 실행과 결과 검증 & 상추 재고가 1500g $\rightarrow$ 1800g $\rightarrow$ 1600g으로 바뀌고 불일치 0건 & 1500g $\rightarrow$ 1800g $\rightarrow$ 1600g,\allowbreak{} 불일치 0건 & 통과\\
+T-14 & 실행 중 중단과 롤백 & 세션을 강제 종료하면 미커밋 1000g 차감은 롤백되고,\allowbreak{} 대기하던 500g 출고만 반영 & 세션 종료(\allowbreak{}FATAL) 후 출고 201,\allowbreak{} 양파 1800g $\rightarrow$ 1300g,\allowbreak{} 불일치 0건 & 통과\\
+T-15 & 빈 DB 재현 & 오류 없이 테이블이 만들어지고 초기 데이터가 입력됨 & 재료 8종,\allowbreak{} 로트 12개,\allowbreak{} 출고 7건,\allowbreak{} 변동 이력 21건,\allowbreak{} 실사 1건 입력 & 통과\\
+\end{longtable}}
+
+\subsection{시연한 네 가지 상황}
+\textbf{(1) 정상 실행과 결과 검증.} 상추 1,500g에 300g을 입고하고 FEFO로 200g을 출고했다. 재고는 1,800g을 거쳐 1,600g이 되었고 정합성 검사의 불일치는 0건이었다.
+
+\textbf{(2) 동시 트랜잭션.} 200g을 입고한 재료에 150g 출고 두 건을 같은 순간에 보냈다.
+\begin{Verbatim}[fontsize=\footnotesize,frame=single,rulecolor=\color{gray},framesep=2mm]
+[준비] 동시성시연-212718: 200g 입고 (위치 1층)
+[실행] 150g 출고 요청 2건을 동시에 보냅니다 (요청 키는 서로 다름)
+  요청 1: 409 거부 - 사용 가능한 재고가 부족합니다.
+  요청 2: 201 성공 - 출고 ID 9
+[결과] 최종 재고 50g, 정합성 불일치 0건 -> 기대대로 1건만 성공
+\end{Verbatim}
+
+\textbf{(3) 잘못된 입력.} 아래 요청은 모두 거부되었고 상추 재고는 1,600g 그대로였다.
+\begin{center}\small\begin{tabular}{@{}L{62mm}L{85mm}@{}}\toprule
+입력 & 실제 결과\\\midrule
+입고 수량 $-5$ & 422 (0보다 커야 함)\\
+지난 유통기한으로 입고 & 422 지난 유통기한으로 입고할 수 없습니다.\\
+이미 있는 이름(상추)으로 등록 & 409 이미 등록된 이름입니다.\\
+재고보다 많은 99,999g 출고 & 409 사용 가능한 재고가 부족합니다.\\
+담당자가 보관 위치 삭제 & 403 관리자만 사용할 수 있습니다.\\\bottomrule
+\end{tabular}\end{center}
+
+\textbf{(4) 실행 중 중단과 롤백.} 한 세션이 양파 1,000g을 차감하고 COMMIT하지 않은 상태에서 그 세션을 강제로 종료했다. 그동안 기다리던 500g 출고만 반영되었다.
+\begin{Verbatim}[fontsize=\footnotesize,frame=single,rulecolor=\color{gray},framesep=2mm]
+[준비] 양파 재고 1800g
+[실행] 세션 A: 1000g 차감 후 COMMIT 없이 대기
+[실행] 요청 B: 500g 출고 -> 행 잠금 때문에 대기 중
+[중단] 세션 A 강제 종료: FATAL:  terminating connection due to administrator command
+[결과] 요청 B 응답 201
+[결과] 양파 재고 1800g -> 1300g, 정합성 불일치 0건
+\end{Verbatim}
+
+\section{결론}
+로트 단위 재고와 변동 이력을 하나의 트랜잭션으로 묶고 행 잠금과 제약조건을 함께 사용했다. 시험한 동시 출고, 잘못된 입력, 강제 중단 상황에서 재고가 음수가 되거나 일부만 기록되는 일은 없었다.
+
+\subsection*{한계}
+\begin{itemize}
+\item 모든 계정이 같은 재고를 본다. 여러 식당이 함께 쓰려면 사업체별로 데이터를 나누어야 한다.
+\item 변동 이력에 작업한 계정이 남지 않는다.
+\item 보관 위치는 이름으로만 연결되어 FK로 참조 무결성을 보장하지 못한다.
+\item \code{ingredients.stock}과 로트 합계가 같다는 규칙은 DB 제약이 아니라 트랜잭션과 검사 질의로 지킨다.
+\item 요청마다 DB에 새로 접속하므로 사용자가 많아지면 접속 비용이 커진다.
+\item 비밀번호 재설정과 발급한 토큰의 즉시 폐기는 구현하지 않았다.
+\end{itemize}
+\subsection*{개선할 점}
+\begin{itemize}
+\item 사업체 테이블과 \code{business\_id}를 추가해 사업체별로 데이터를 분리한다.
+\item 이력에 \code{user\_id} FK를, 로트에 \code{location\_id} FK를 추가한다.
+\item 접속 풀을 사용하고, 로트 전체 조회를 위한 (ingredient\_id, received\_at) 인덱스를 검토한다.
+\item 호환용으로 남은 예약 테이블과 API를 이력 이전 후 제거한다.
+\end{itemize}
+
+\appendix
+\section*{부록}
+\addcontentsline{toc}{section}{부록}
+\begin{itemize}
+\item 저장소: \url{https://github.com/minseong1228/FreshStock}
+\item 시연 동영상: \href{https://github.com/minseong1228/FreshStock/blob/main/README.md\#demo-video}{저장소 README의 ``시연 동영상'' 항목} (\url{https://github.com/minseong1228/FreshStock\#demo-video})
+\item 웹사이트: \url{https://freshstock-ingredients-app.web.app}
+\item 실행 방법과 시연 명령: 저장소의 \code{README.md}
+\end{itemize}
+\end{document}

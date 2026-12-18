@@ -1,8 +1,10 @@
 # FreshStock 검증 기록
 
+2026-12-18에 최종 제출 구성(`sql/`, `.env`)으로 아래 1~3번을 다시 실행했다. 자동 테스트 26개 통과, 빈 DB 재현 성공, 인덱스 실험은 버퍼 310 → 3(5.644 ms → 0.107 ms)이었다. `scripts/demo_concurrent_usage.py`는 1건만 성공(최종 50g), `scripts/demo_rollback.py`는 양파 1800g → 1300g으로 둘 다 정합성 불일치 0건이었다.
+
 ## 1. 격리된 PostgreSQL 자동 테스트 (2026-12-16)
 
-`docker compose`로 띄운 PostgreSQL 16 컨테이너 안에 별도 DB `fresh_test`를 만들어 실행했다. `backend/tests/test_fresh.py`는 테스트마다 public 스키마를 초기화하고 `db/fresh_schema.sql`로 다시 만들므로 절대 운영 DB에서 실행하면 안 된다.
+`docker compose`로 띄운 PostgreSQL 16 컨테이너 안에 별도 DB `fresh_test`를 만들어 실행했다. `backend/tests/test_fresh.py`는 테스트마다 public 스키마를 초기화하고 `sql/schema.sql`로 다시 만들므로 절대 운영 DB에서 실행하면 안 된다.
 
 결과: **26 passed, 경고 1개** (Starlette 외부 라이브러리의 비권장 API 경고). 26개 중 예약 관련 7개는 웹 화면에서 제거한 호환용 예약 API를 대상으로 한다.
 
@@ -24,17 +26,17 @@
 
 ## 2. 스키마·초기 데이터 재현 (2026-12-16)
 
-빈 Docker 볼륨에서 `docker compose up --build`로 시작했을 때 `01-schema.sql`(= `db/fresh_schema.sql`)과 `02-seed.sql`(= `db/fresh_seed.sql`)이 오류 없이 실행되었다.
+빈 Docker 볼륨에서 `docker compose up --build`로 시작했을 때 `01-schema.sql`(= `sql/schema.sql`)과 `02-seed.sql`(= `sql/seed.sql`)이 오류 없이 실행되었다.
 
 - 초기 데이터: 식재료 8종, 입고 로트 12개, 출고 7건(취소 1건), 실사 1건, 변동 이력 21건
 - 정합성 검사 API(`/api/reports/stock-consistency`): 불일치 0건
 - 재료 목록을 처음 조회하면 이미 만료된 대파 로트 1개가 자동 폐기(DISPOSE)되고, 계란·두부·대파·토마토가 부족 재고로 표시됨
 - 유통기한 알림: 당일 만료(TODAY) 1건, 3일 이내(SOON) 3건
-- 별도 설정 없이 담당자 가입·로그인 성공, 잘못된 관리자 코드 403, 올바른 코드(로컬 기본값)로 관리자 가입 201, 담당자의 보관 위치 삭제 403
+- 담당자 가입·로그인 성공, 잘못된 관리자 코드 403, 올바른 코드로 관리자 가입 201, 담당자의 보관 위치 삭제 403
 
 ## 3. 기간 조회 인덱스 실험 (2026-12-16)
 
-`db/bench_explain.sql`로 재현한다. 로컬 Docker PostgreSQL 16에 시험용 변동 이력 30,000건(약 83일에 고르게 분포)을 추가하고 ANALYZE한 뒤, 같은 고정 기간(하루)·최신순 20건 조회를 비교했다. "인덱스 없음"은 트랜잭션 안에서 `idx_movements_created_id`를 DROP하고 측정한 뒤 ROLLBACK하여 실제 인덱스는 유지했다. 시험 데이터는 측정 후 삭제했다.
+`sql/bench_explain.sql`로 재현한다. 로컬 Docker PostgreSQL 16에 시험용 변동 이력 30,000건(약 83일에 고르게 분포)을 추가하고 ANALYZE한 뒤, 같은 고정 기간(하루)·최신순 20건 조회를 비교했다. "인덱스 없음"은 트랜잭션 안에서 `idx_movements_created_id`를 DROP하고 측정한 뒤 ROLLBACK하여 실제 인덱스는 유지했다. 시험 데이터는 측정 후 삭제했다.
 
 ```sql
 SELECT id,created_at,ingredient_id,delta,reason FROM stock_movements

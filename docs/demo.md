@@ -5,14 +5,15 @@
 ## 0. 준비 (시연 전)
 
 ```powershell
+python scripts/make_env.py
 docker compose down -v
 docker compose up --build
 ```
 
-- `-v`로 볼륨을 지우면 스키마(`db/fresh_schema.sql`)와 시연용 초기 데이터(`db/fresh_seed.sql`)가 처음부터 다시 입력된다. → **재현 가능한 스키마 생성·초기 데이터 입력** 시연
+- `-v`로 볼륨을 지우면 스키마(`sql/schema.sql`)와 시연용 초기 데이터(`sql/seed.sql`)가 처음부터 다시 입력된다. → **재현 가능한 스키마 생성·초기 데이터 입력** 시연
 - http://localhost:5173 에서 계정 2개를 만든다.
   - 재고 담당자: 코드 없이 가입 (예: `demo_staff`)
-  - 관리자: 관리자 등록 코드 `local-admin-code-2026` 입력 (예: `demo_admin`)
+  - 관리자: `.env`의 `AUTH_ADMIN_CODE` 값 입력 (예: `demo_admin`)
 
 ## 1. 정상 실행과 결과 검증
 
@@ -65,7 +66,7 @@ python scripts/demo_concurrent_usage.py --user demo_staff
 
 ## 4. 실행 중 중단 (롤백)
 
-트랜잭션 도중 DB 세션이 강제로 끊기면 커밋되지 않은 변경이 모두 롤백되고, 그 사이 기다리던 요청은 정상 처리된다. PowerShell 창 3개를 사용한다.
+트랜잭션 도중 DB 세션이 강제로 끊기면 커밋되지 않은 변경이 모두 롤백되고, 그 사이 기다리던 요청은 정상 처리된다. 명령 하나로 보려면 `python scripts/demo_rollback.py --user demo_staff`를 실행한다. 손으로 단계별로 보이려면 아래처럼 PowerShell 창을 나누어 사용한다.
 
 **창 A**: 트랜잭션을 시작해 양파 출고를 반쯤 처리한 상태로 멈춘다.
 
@@ -105,7 +106,7 @@ docker compose exec db psql -U freshstock -d freshstock -c "SELECT id,stock FROM
 ## 5. 인덱스와 실행 계획
 
 ```powershell
-docker compose cp db/bench_explain.sql db:/tmp/bench_explain.sql
+docker compose cp sql/bench_explain.sql db:/tmp/bench_explain.sql
 docker compose exec db psql -U freshstock -d freshstock -P pager=off -f /tmp/bench_explain.sql
 ```
 

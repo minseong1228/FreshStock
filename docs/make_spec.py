@@ -20,7 +20,7 @@ tree = ast.parse(source)
 nodes = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
 classes = {n.name for n in tree.body if isinstance(n, ast.ClassDef)}
 OWNER = '이민성'
-TEST_DATE = '2026-12-16'
+TEST_DATE = '2026-12-18'
 MEASURE = '측정(2026-12-16, PostgreSQL 16, 재료 208·로트 2만·변동 3만·출고 1만 건)'
 
 # 요구사항: (이름, 상세 설명(업무 규칙), 관련 시나리오, 기능 입력, 기능 출력)
@@ -168,7 +168,7 @@ def index_note(sql):
     if s.startswith('INSERT'):
         return 'INSERT: PK·UNIQUE·FK·CHECK 제약 검사'
     if 'WHERE m.created_at >= %s' in s and 'LIMIT %s OFFSET' in s:
-        return f'idx_movements_created_id (created_at DESC, id DESC). {MEASURE}: 인덱스 없음 Seq Scan+Sort 4.813ms·버퍼 310 → Index Scan 0.068ms·버퍼 3 (db/bench_explain.sql)'
+        return f'idx_movements_created_id (created_at DESC, id DESC). {MEASURE}: 인덱스 없음 Seq Scan+Sort 4.813ms·버퍼 310 → Index Scan 0.068ms·버퍼 3 (sql/bench_explain.sql)'
     if 'count(*) AS n FROM stock_movements' in s:
         return f'idx_movements_created_id. {MEASURE}: Bitmap Index Scan 0.147ms'
     if 'GROUP BY m.ingredient_id' in s:
@@ -229,7 +229,7 @@ widths = {'Requirement': [12, 8, 20, 60, 9, 14, 30], 'Feature': [12, 20, 40, 8, 
           'Function': [12, 26, 48, 30, 14, 30, 30, 22, 36], 'Query': [12, 22, 9, 90, 12, 26, 28, 48, 26],
           'Test': [12, 18, 22, 44, 40, 40, 9, 26], 'DataDictionary': [26, 18, 44, 16, 30, 10, 16, 40, 34]}
 
-# ---- 데이터 사전: db/fresh_schema.sql의 최종 상태(ALTER 반영)를 파싱한다 ----
+# ---- 데이터 사전: sql/schema.sql의 최종 상태(ALTER 반영)를 파싱한다 ----
 TABLE_DESC = {
     'ingredients': '식재료 기준 정보와 총 재고',
     'storage_locations': '입고 시 선택하는 보관 위치 목록',
@@ -323,7 +323,7 @@ def parse_column(table, d):
 
 
 def data_dictionary():
-    sql = (root / 'db/fresh_schema.sql').read_text(encoding='utf-8')
+    sql = (root / 'sql/schema.sql').read_text(encoding='utf-8')
     sql = re.sub(r'\$\$.*?\$\$', '', sql, flags=re.S)
     tables, extra = {}, {}
     for stmt in (s.strip() for s in sql.split(';')):
@@ -417,13 +417,21 @@ tests = [
 ]
 for n, (req, name, method, expected, actual) in enumerate(tests, 1):
     wb['Test'].append([f'TEST-{n:02}', req, name, run + method, expected, actual, '통과', f'{TEST_DATE} 격리 테스트 DB(fresh_test)'])
-wb['Test'].append([f'TEST-{len(tests) + 1:02}', 'REQ-07', '인덱스 성능 (실행 계획)', 'docker compose cp db/bench_explain.sql db:/tmp/bench_explain.sql; docker compose exec db psql -U freshstock -d freshstock -P pager=off -f /tmp/bench_explain.sql',
+wb['Test'].append([f'TEST-{len(tests) + 1:02}', 'REQ-07', '인덱스 성능 (실행 계획)', 'docker compose cp sql/bench_explain.sql db:/tmp/bench_explain.sql; docker compose exec db psql -U freshstock -d freshstock -P pager=off -f /tmp/bench_explain.sql',
                    '변동 이력 3만 건에서 기간·최신순 20건 조회가 인덱스 사용 시 Index Scan으로 바뀌고 읽는 버퍼가 줄어듦',
-                   '인덱스 없음: Seq Scan+Sort 4.813ms, 버퍼 310 → 인덱스: Index Scan 0.068ms, 버퍼 3', '통과', f'{TEST_DATE} 로컬 Docker PostgreSQL 16'])
+                   '인덱스 없음: Seq Scan+Sort 5.644ms, 버퍼 310 → 인덱스: Index Scan 0.107ms, 버퍼 3', '통과', f'{TEST_DATE} 로컬 Docker PostgreSQL 16 (2026-12-16 측정도 버퍼 310 → 3)'])
+# Docker로 실행한 응용에서 직접 확인한 시연 상황
+live = [
+    ('REQ-02, REQ-03, REQ-22', '정상 실행과 결과 검증', 'README의 시연 1: 상추 300g 입고 → FEFO 200g 출고 → 정합성 검사', '상추 재고가 1500g → 1800g → 1600g으로 바뀌고 불일치 0건', '1500g → 1800g → 1600g, 불일치 0건'),
+    ('REQ-03', '실행 중 중단과 롤백', 'python scripts/demo_rollback.py --user demo_staff', '세션을 강제 종료하면 미커밋 1000g 차감은 롤백되고, 대기하던 500g 출고만 반영', '세션 종료(FATAL) 후 출고 201, 양파 1800g → 1300g, 불일치 0건'),
+    ('공통', '빈 DB 재현', 'docker compose up --build (빈 볼륨: sql/schema.sql → sql/seed.sql 자동 실행)', '오류 없이 테이블이 만들어지고 초기 데이터가 입력됨', '재료 8종, 로트 12개, 출고 7건, 변동 이력 21건, 실사 1건 입력'),
+]
+for req, name, how, expected, actual in live:
+    wb['Test'].append([f"TEST-{wb['Test'].max_row - 2:02}", req, name, how, expected, actual, '통과', f'{TEST_DATE} 로컬 Docker PostgreSQL 16'])
 
 dd_rows = data_dictionary()
 dd = wb['DataDictionary']
-dd['A1'] = '데이터 사전 (db/fresh_schema.sql 최종 상태 기준; NULL 허용 Y/N)'
+dd['A1'] = '데이터 사전 (sql/schema.sql 최종 상태 기준; NULL 허용 Y/N)'
 for row in dd_rows:
     dd.append(row)
     if row[1] == '(테이블)':
@@ -437,4 +445,4 @@ for s in wb:
         for cell in row:
             cell.alignment = Alignment(vertical='top', wrap_text=True)
 wb.save(out)
-print('saved', out, len(functions), 'functions', qnumber, 'queries', len(tests) + 1, 'tests')
+print('saved', out, len(functions), 'functions', qnumber, 'queries', len(tests) + 1 + len(live), 'tests')
