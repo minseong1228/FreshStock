@@ -179,7 +179,7 @@ python -m pytest tests/test_fresh.py -q
 
 ## 배포
 
-프런트엔드를 빌드할 때 `VITE_API_URL=https://freshstock-api.onrender.com`으로 설정하고, `firebase deploy --only hosting --config firebase.new.json --project freshstock-ingredients-app`을 실행합니다. 무료 서버는 장시간 사용하지 않으면 잠들어 첫 응답이 늦어질 수 있습니다. 개별 계정으로 로그인하며 가상 데이터로 시연합니다. 같은 코드를 학교 실습 서버(http://203.252.136.17:60101)에도 배포했으며, DB 접속 정보는 서버의 `.env`에만 둡니다.
+프런트엔드를 빌드할 때 `VITE_API_URL=https://freshstock-api.onrender.com`으로 설정하고, `firebase deploy --only hosting --config firebase.new.json --project freshstock-ingredients-app`을 실행합니다. 무료 서버는 장시간 사용하지 않으면 잠들어 첫 응답이 늦어질 수 있습니다. 개별 계정으로 로그인하며 가상 데이터로 시연합니다. DB 접속 정보는 Render의 비공개 환경 변수에만 둡니다.
 
 ## 계정 로그인과 역할
 

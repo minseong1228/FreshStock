@@ -16,8 +16,14 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM app_users) THEN
     RAISE EXCEPTION '계정이 없습니다. 기존 재고를 넘겨받을 관리자 계정을 먼저 만드세요.';
   END IF;
-  IF to_regclass('public.reservations') IS NOT NULL AND EXISTS (SELECT 1 FROM reservations) THEN
-    RAISE EXCEPTION '예약 데이터가 남아 있습니다. 백업한 뒤 예약을 정리하고 다시 실행하세요.';
+  -- 취소된 예약은 재고에 영향이 없으므로 정리한다. 진행 중인 예약이 있으면 재고가 묶여 있으므로 중단한다.
+  IF to_regclass('public.reservations') IS NOT NULL AND EXISTS (SELECT 1 FROM reservations WHERE status <> 'CANCELLED') THEN
+    RAISE EXCEPTION '취소되지 않은 예약이 남아 있습니다. 백업한 뒤 예약을 취소하고 다시 실행하세요.';
+  END IF;
+  -- 예약·예약 취소 변동(RESERVE, RESERVE_CANCEL)은 로트마다 합계가 0일 때만 지운다.
+  IF EXISTS (SELECT 1 FROM stock_movements WHERE reason IN ('RESERVE','RESERVE_CANCEL')
+             GROUP BY ingredient_id, lot_id HAVING SUM(delta) <> 0) THEN
+    RAISE EXCEPTION '예약 변동 이력의 합계가 0이 아닌 로트가 있습니다. 확인 후 다시 실행하세요.';
   END IF;
   IF EXISTS (SELECT 1 FROM ingredients i
              WHERE i.stock <> COALESCE((SELECT SUM(remaining) FROM inventory_lots l WHERE l.ingredient_id=i.id),0)) THEN
@@ -28,7 +34,8 @@ END $$;
 CREATE TEMP TABLE migration_owner ON COMMIT DROP AS
 SELECT id FROM app_users ORDER BY (role='admin') DESC, id LIMIT 1;
 
--- 1) 예약 기능 제거
+-- 1) 예약 기능 제거 (취소된 예약과 합계 0인 예약 변동 이력만 남아 있음을 위에서 확인했다)
+DELETE FROM stock_movements WHERE reason IN ('RESERVE','RESERVE_CANCEL');
 ALTER TABLE stock_movements DROP COLUMN IF EXISTS reservation_id;
 DROP TABLE IF EXISTS reservation_lot_allocations;
 DROP TABLE IF EXISTS reservations;
