@@ -11,9 +11,16 @@ docker compose up --build
 ```
 
 - `-v`로 볼륨을 지우면 스키마(`sql/schema.sql`)와 시연용 초기 데이터(`sql/seed.sql`)가 처음부터 다시 입력된다. → **재현 가능한 스키마 생성·초기 데이터 입력** 시연
-- http://localhost:5173 에서 계정 2개를 만든다.
-  - 재고 담당자: 코드 없이 가입 (예: `demo_staff`)
-  - 관리자: `.env`의 `AUTH_ADMIN_CODE` 값 입력 (예: `demo_admin`)
+- 초기 데이터에 시연 계정 2개가 들어 있다. 비밀번호는 둘 다 `freshstock-demo-2026`(로컬 시연 전용)이다.
+  - `demo_staff`: 재고 담당자(직원). 식당 A 재고 8종
+  - `demo_owner`: 관리자(사장). 식당 B 재고 3종. 같은 이름의 상추도 demo_staff의 상추와 별개 재고다.
+- 새 계정을 만들면 빈 재고와 기본 보관 위치 4곳으로 시작한다. 관리자 가입에는 `.env`의 `AUTH_ADMIN_CODE` 값이 필요하다.
+
+## 0-1. 사용자별 재고 확인
+
+1. `demo_staff`로 로그인 → 재고 8종, 상추 1,500g
+2. 로그아웃 후 `demo_owner`로 로그인 → 쌀·김치·상추 3종, 상추 200g. demo_staff의 재고는 보이지 않는다.
+3. 출고 이력·실사 이력의 "처리자" 열에 작업한 계정이 표시된다.
 
 ## 1. 정상 실행과 결과 검증
 
@@ -41,9 +48,15 @@ DB 제약 자체도 보여 주려면 psql에서 직접 위반 SQL을 실행한�
 docker compose exec db psql -U freshstock -d freshstock
 ```
 ```sql
-INSERT INTO inventory_lots(ingredient_id,expires_on,location,initial_amount,remaining) SELECT 1,current_date+5,name,-1,0 FROM storage_locations LIMIT 1;  -- CHECK 위반
-INSERT INTO inventory_lots(ingredient_id,expires_on,location,initial_amount,remaining) SELECT 999,current_date+5,name,10,10 FROM storage_locations LIMIT 1; -- FK 위반
-INSERT INTO ingredients(name,unit) SELECT name,unit FROM ingredients WHERE id=1;                                               -- UNIQUE 위반 (상추 중복)
+-- demo_staff(id 1)의 상추(id 1)와 보관 위치 1층(id 1) 기준
+INSERT INTO inventory_lots(ingredient_id,owner_id,location_id,received_by,expires_on,initial_amount,remaining,request_key,request_hash)
+  VALUES (1,1,1,1,current_date+5,-1,0,gen_random_uuid(),'x');          -- CHECK 위반 (수량 음수)
+INSERT INTO inventory_lots(ingredient_id,owner_id,location_id,received_by,expires_on,initial_amount,remaining,request_key,request_hash)
+  VALUES (1,1,999,1,current_date+5,10,10,gen_random_uuid(),'x');       -- FK 위반 (등록되지 않은 보관 위치)
+INSERT INTO inventory_lots(ingredient_id,owner_id,location_id,received_by,expires_on,initial_amount,remaining,request_key,request_hash)
+  VALUES (1,1,5,1,current_date+5,10,10,gen_random_uuid(),'x');         -- FK 위반 (demo_owner의 보관 위치)
+INSERT INTO ingredients(owner_id,name,unit) VALUES (1,'상추','g');       -- UNIQUE 위반 (같은 계정의 상추 중복)
+UPDATE ingredients SET stock=stock+100 WHERE id=1;                       -- COMMIT 시 CHECK 위반 (총재고 ≠ 로트 합계)
 ```
 
 ## 3. 동시 트랜잭션 (동시 출고)

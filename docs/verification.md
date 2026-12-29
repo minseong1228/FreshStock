@@ -1,5 +1,30 @@
 # FreshStock 검증 기록
 
+## 0. 2026-12-29 구조 변경 후 재검증
+
+성적 피드백 반영(예약 테이블 삭제, 보관 위치 FK, 처리자 열, 입고 요청 키, 총재고 지연 제약, CTE 분석 질의, 인덱스 비교 3개)과 사용자별 재고 분리 후 다시 확인했다. 환경: Windows 로컬, PostgreSQL 16.2(pgserver 내장 빌드, Docker 아님), Python 3.12, Node 26.
+
+| 확인 | 결과 |
+|---|---|
+| 자동 테스트 `backend/tests/test_fresh.py` | **26 passed**, 경고 1개(Starlette 비권장 API). 예약 테스트 6개 삭제, 사용자 분리·입고 멱등성·동시 입고·처리자 기록·CTE 분석·알림 테스트 추가 |
+| 빈 DB에 `schema.sql` → `seed.sql` | 오류 없음. 테이블 9개, demo_staff 8종(상추 1,500g, 양파 1,800g)·demo_owner 3종, 로트 15, 출고 9, 실사 1, 변동 이력 26, 총재고 불일치 0 |
+| `analysis_queries.sql` (demo_staff, demo_owner) | 3개 질의 모두 실행. 예: 계란 일평균 1.2개·남은 18.3일, 재귀 CTE로 7일 일별 재고 |
+| `bench_explain.sql` | 아래 표. 실행 후 시험 데이터 정리 확인 |
+| 마이그레이션 `per_user_inventory_migration.sql` | 변경 전 스키마·시드 + 계정 3개 DB에 적용 성공. 결과 구조(열·제약·인덱스·트리거·RLS)가 새 `schema.sql`과 동일. 재고 8종·로트 12개는 첫 관리자 소유, 나머지 계정은 빈 재고 + 기본 위치 4곳, 불일치 0. 예약 행이 있으면 오류로 중단되고 아무것도 바뀌지 않음 |
+| 실행 중 API (uvicorn) | demo_owner는 demo_staff 재고를 볼 수 없음(로트 `[]`, 출고 404). 같은 요청 키 입고 2회 → 1회만 반영(`replayed: true`), 키 없는 입고 422. 출고 이력·실사 이력에 처리자 표시. 담당자 재료 삭제 403 |
+| `scripts/demo_concurrent_usage.py` | 150g 동시 출고 2건 중 1건 201, 1건 409, 최종 50g, 불일치 0 |
+| 프런트엔드 | `npm run build` 성공. 브라우저에서 demo_staff 로그인, 출고 이력 "처리자" 열 표시, 입고 저장 시 `Idempotency-Key`와 함께 200 |
+
+| 인덱스 비교 (시험 로트 30,000·이력 30,000) | 인덱스 없음 | 인덱스 사용 |
+|---|---|---|
+| 기간별 최신 변동 20건 `idx_movements_created_id` | Seq Scan + top-N Sort, 버퍼 310, 1.517 ms | Index Scan, 버퍼 3, 0.019 ms |
+| 재료 1개의 30일 이력 `idx_movements_ingredient_created` | Seq Scan + Sort, 버퍼 310, 1.566 ms | Bitmap Index Scan, 버퍼 118, 0.177 ms |
+| FIFO 로트 선택 `idx_inventory_lots_fifo` (부분 인덱스) | Seq Scan(30,010행 제거), 버퍼 858, 2.182 ms | Bitmap Index Scan, 버퍼 5, 0.023 ms |
+
+검증 중 발견해 고친 문제: 총재고 검사 트리거 함수가 `CASE`로 `NEW.id`/`NEW.ingredient_id`를 고르면 PL/pgSQL이 두 분기를 모두 해석해 실패해서 `IF`로 바꿨다. FIFO 비교에서 같은 조건의 다른 부분 인덱스가 선택되어 두 실행 모두 그 인덱스를 잠시 지우도록 고쳤다. `scripts/demo_rollback.py`는 Docker가 필요해 이번에는 실행하지 않았다.
+
+아래 1~3번은 변경 전(2026-12-16~18) 기록이다.
+
 2026-12-18에 최종 제출 구성(`sql/`, `.env`)으로 아래 1~3번을 다시 실행했다. 자동 테스트 26개 통과, 빈 DB 재현 성공, 인덱스 실험은 버퍼 310 → 3(5.644 ms → 0.107 ms)이었다. `scripts/demo_concurrent_usage.py`는 1건만 성공(최종 50g), `scripts/demo_rollback.py`는 양파 1800g → 1300g으로 둘 다 정합성 불일치 0건이었다.
 
 ## 1. 격리된 PostgreSQL 자동 테스트 (2026-12-16)
