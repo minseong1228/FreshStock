@@ -44,7 +44,7 @@ SELECT min(id) AS target_ingredient FROM ingredients WHERE name='성능시험용
 
 -- 시각과 대상 재료를 고정해 두 실행이 같은 조건을 쓰도록 합니다.
 
-\echo '=== 2-a) 기간별 최신 변동 (QRY-036): 인덱스 idx_movements_created_id 없이 ==='
+\echo '=== 2-a) 기간별 최신 변동 (명세서 QRY-039): 인덱스 idx_movements_created_id 없이 ==='
 BEGIN;
 DROP INDEX idx_movements_created_id;
 EXPLAIN (ANALYZE, BUFFERS, COSTS OFF)
@@ -79,7 +79,7 @@ ORDER BY created_at DESC;
 
 -- 같은 조건(remaining > 0)의 다른 부분 인덱스(location, expiry)도 플래너가 고를 수 있으므로
 -- 두 실행 모두 그 인덱스를 트랜잭션 안에서 잠시 지워 FIFO 인덱스 효과만 비교한다.
-\echo '=== 4-a) 출고 시 FIFO 로트 선택 (create_usage): 로트 부분 인덱스 3개 없이 (DROP 후 ROLLBACK) ==='
+\echo '=== 4-a) 출고 시 FIFO 로트 선택 (create_usage, 명세서 QRY-013): 로트 부분 인덱스 3개 없이 (DROP 후 ROLLBACK) ==='
 BEGIN;
 DROP INDEX idx_inventory_lots_fifo;
 DROP INDEX idx_inventory_lots_location;
