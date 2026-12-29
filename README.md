@@ -1,6 +1,23 @@
 # FreshStock — 식재료 재고 관리 시스템
 
-식당의 식재료를 입고 묶음(로트) 단위로 관리하는 웹 응용입니다. 유통기한과 보관 위치를 기록하고 입고순(FIFO)·유통기한순(FEFO)으로 출고합니다. 출고 취소, 재고 실사, 변동 통계, 정합성 검사, 역할별 로그인을 지원합니다.
+식당의 식재료를 입고 묶음(로트) 단위로 관리하는 웹 응용입니다. 유통기한과 보관 위치를 기록하고 입고순(FIFO)·유통기한순(FEFO)으로 출고합니다. 출고 취소, 재고 실사, 변동 통계, 정합성 검사, 역할별 로그인을 지원합니다. 재고는 계정마다 따로 관리하며, 입고·출고·취소·실사마다 처리한 사용자를 기록합니다.
+
+## 2026-12-29 변경 사항 (성적 피드백 반영)
+
+| 피드백 | 반영 |
+|---|---|
+| 화면이 없어진 예약 테이블 3개가 남아 있음 | `pickup_slots`, `reservations`, `reservation_lot_allocations`와 예약 API 삭제 (테이블 12개 → 9개) |
+| 출고·실사를 처리한 사용자가 남지 않음 | `stock_usages.used_by`/`cancelled_by`, `stock_adjustments.adjusted_by`, `inventory_lots.received_by`, `ingredient_unit_changes.changed_by`, `stock_movements.actor_id` 추가, 이력 화면에 "처리자" 열 |
+| `schema.sql`이 ALTER를 덧붙인 형태 | 모든 테이블을 최종 형태의 `CREATE TABLE` 하나로 다시 작성 |
+| 보관 위치가 이름 문자열이라 등록되지 않은 위치도 저장됨 | `inventory_lots.location_id` → `storage_locations(id)` FK |
+| 총재고와 로트 합계 불일치가 저장됨 | COMMIT 시점에 검사하는 지연 제약 트리거로 DB가 거부 |
+| 입고 요청에 중복 방지 키가 없음 | 입고도 `Idempotency-Key` 필수, `inventory_lots.request_key` UNIQUE |
+| CTE를 쓴 분석 질의가 없음 | `GET /api/reports/ingredient-analysis`(소진 속도·폐기율·남은 일수), `sql/analysis_queries.sql`(재귀 CTE 포함 3개) |
+| 인덱스 비교가 질의 1개뿐 | `sql/bench_explain.sql`에서 질의 3개(기간 페이지, 재료별 이력, FIFO 로트 선택) 비교 |
+| 비전공자용 사용자 정의 부족 | `docs/FreshStock_user-scenario.md` "쉽게 설명하면"에 직원·사장 역할표 추가 |
+| (추가 요청) 사용자마다 다른 재고 | 재료·보관 위치·로트에 `owner_id`, 복합 FK로 다른 계정 데이터 참조 차단, 모든 API를 로그인 계정 기준으로 필터 |
+
+이미 운영 중인 DB는 백업 후 `sql/migrations/per_user_inventory_migration.sql`을 한 번 실행합니다. 기존 재고는 가장 먼저 만든 관리자 계정의 소유가 됩니다.
 
 - 공개 웹사이트: https://freshstock-ingredients-app.web.app
 - API: https://freshstock-api.onrender.com
@@ -21,6 +38,7 @@
 | 요구사항·기능·함수·질의·테스트 명세, 데이터 사전 | `docs/FreshStock_spec.xlsx` |
 | 검증 기록, 상세 시연 절차 | `docs/verification.md`, `docs/demo.md` |
 | 스키마, 초기 데이터 | `sql/schema.sql`, `sql/seed.sql` |
+| CTE 분석 질의, 인덱스 실행 계획 비교 | `sql/analysis_queries.sql`, `sql/bench_explain.sql` |
 | 소스코드 (안내의 `src/`에 해당) | `backend/` (FastAPI, `requirements.txt`), `frontend/` (React, `package.json`) |
 | 시연 스크립트 | `scripts/` |
 | 발표자료 | `slides/` (PDF, PPTX) |
@@ -89,7 +107,7 @@ npm run dev
 
 ## 시연 상황별 실행 방법
 
-방법 A로 실행한 뒤 웹 화면에서 재고 담당자 계정 `demo_staff`를 만듭니다(비밀번호 12자 이상, 코드 불필요). 시연 스크립트는 실행 중에 이 비밀번호를 묻습니다. 초기 데이터 상태에서 아래 순서대로 실행하면 적힌 수량이 나옵니다.
+초기 데이터에 시연 계정 `demo_staff`(재고 담당자, 식재료 8종)와 `demo_owner`(관리자, 식재료 3종)가 들어 있으며 비밀번호는 둘 다 `freshstock-demo-2026`입니다(로컬 시연 전용). 두 계정의 재고는 서로 보이지 않습니다. 시연 스크립트는 실행 중에 비밀번호를 묻습니다. 초기 데이터 상태에서 아래 순서대로 실행하면 적힌 수량이 나옵니다.
 
 ### 1. 정상 실행과 결과 검증
 
@@ -133,7 +151,16 @@ docker compose cp sql/bench_explain.sql db:/tmp/bench_explain.sql
 docker compose exec db psql -U freshstock -d freshstock -P pager=off -f /tmp/bench_explain.sql
 ```
 
-시험용 이력 30,000건을 넣고 같은 조회를 인덱스 없이/있이 `EXPLAIN ANALYZE`한 뒤 시험 데이터를 지웁니다.
+시험용 로트 30,000건과 이력 30,000건을 넣고 질의 3개(기간별 최신 변동, 재료 1개의 기간 이력, FIFO 로트 선택)를 인덱스 없이/있이 `EXPLAIN ANALYZE`한 뒤 시험 데이터를 지웁니다.
+
+### 6. CTE 분석 질의
+
+```powershell
+docker compose cp sql/analysis_queries.sql db:/tmp/analysis_queries.sql
+docker compose exec db psql -U freshstock -d freshstock -P pager=off -v owner=demo_staff -f /tmp/analysis_queries.sql
+```
+
+재료별 소진 속도·폐기율·남은 일수, 최근 7일 일별 재고 추이(재귀 CTE), 처리자별 작업량을 계산합니다. 첫 번째 질의는 API `GET /api/reports/ingredient-analysis`로도 제공합니다.
 
 ## 자동 테스트
 
@@ -148,7 +175,7 @@ python -m pip install -r requirements.txt
 python -m pytest tests/test_fresh.py -q
 ```
 
-26개가 통과해야 합니다. 최근 결과는 `docs/verification.md`에 있습니다.
+2026-12-29 변경으로 예약 테스트 6개를 지우고 사용자 분리·입고 멱등성·동시 입고·처리자 기록·CTE 분석·알림 테스트 6개를 넣어 26개입니다. 변경 전 결과는 `docs/verification.md`에 있습니다.
 
 ## 배포
 
@@ -164,8 +191,7 @@ python -m pytest tests/test_fresh.py -q
 
 ## 재고 변동 검색과 통계
 
-재고 변동·통계 화면에서 기간, 식재료, 변동 유형, 정렬 순서를 선택해 이력과 페이지별 결과를 확인합니다. 합계는 재료·기록 당시 단위·변동 유형별로 구분됩니다. 기존 DB에는 백업 후 `sql/migrations/report_index_migration.sql`을 적용하면 기간별 최신 이력 조회를 위한 인덱스가 추가됩니다. 과거 예약 API와 테이블은 호환 목적으로 남아 있지만 웹의 예약 화면은 제거되어 있습니다.
-
+재고 변동·통계 화면에서 기간, 식재료, 변동 유형, 정렬 순서를 선택해 이력과 페이지별 결과를 확인합니다. 합계는 재료·기록 당시 단위·변동 유형별로 구분됩니다. 기존 DB에는 백업 후 `sql/migrations/report_index_migration.sql`을 적용하면 기간별 최신 이력 조회를 위한 인덱스가 추가됩니다.
 ## 첫 화면 AI 검색
 
 Render 백엔드에 `GEMINI_API_KEY`를 비공개 환경 변수로 설정합니다. 선택 사항인 `GEMINI_MODEL`의 기본값은 `gemini-3.5-flash-lite`입니다. API 키는 프런트엔드의 `VITE_` 변수나 소스 코드에 넣지 않습니다. 검색어와 등록된 재료·보관 위치 이름이 Google Gemini로 전송되며, 재고 수량은 DB에서 조회합니다. AI 응답은 등록된 재료와 위치로 검증합니다. 키가 없거나 호출에 실패하면 화면에서 일반 문자열 검색으로 전환합니다. 공개 서비스의 무인 요청에는 인스턴스별 요청 제한이 적용되지만 완전한 남용 방지는 아니므로 Google 측 사용량과 예산을 별도로 확인하세요.

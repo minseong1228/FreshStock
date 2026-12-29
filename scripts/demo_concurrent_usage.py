@@ -58,7 +58,8 @@ def main():
     if status != 201:
         raise SystemExit(f'재료 등록 실패 ({status}): {ing}')
     status, body = call(api, 'POST', f"/api/ingredients/{ing['id']}/receipts", token,
-                        {'amount': args.stock, 'expires_on': (date.today() + timedelta(days=7)).isoformat(), 'location': location})
+                        {'amount': args.stock, 'expires_on': (date.today() + timedelta(days=7)).isoformat(), 'location': location},
+                        {'Idempotency-Key': str(uuid.uuid4())})
     if status != 200:
         raise SystemExit(f'입고 실패 ({status}): {body}')
     print(f'[준비] {name}: {args.stock:g}g 입고 (위치 {location})')

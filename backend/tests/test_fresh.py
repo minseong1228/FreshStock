@@ -10,15 +10,31 @@ os.environ['DATABASE_URL']=URL
 from fresh_main import app
 @pytest.fixture(autouse=True)
 def setup():
+    # 사용자 1(owner1, 관리자)이 상추 200g(로트 2개)을 가지고, 사용자 2(other, 재고 담당자)는 빈 재고로 시작한다.
     app.state.test_bypass_auth=True
+    app.state.test_user_id=1
+    app.state.test_role='admin'
     with psycopg.connect(URL,autocommit=True) as db:
         db.execute('DROP SCHEMA public CASCADE; CREATE SCHEMA public')
         db.execute((Path(__file__).resolve().parents[2]/'sql/schema.sql').read_text(encoding='utf-8'))
-        db.execute("INSERT INTO storage_locations(name) VALUES ('냉장고')")
-        db.execute("INSERT INTO ingredients(name,unit,stock,threshold) VALUES ('상추','g',200,0)")
-        db.execute("INSERT INTO inventory_lots(ingredient_id,received_at,expires_on,location,initial_amount,remaining) VALUES (1,now()-interval '2 days',(now() AT TIME ZONE 'Asia/Seoul')::date+20,'냉장고',100,100),(1,now()-interval '1 day',(now() AT TIME ZONE 'Asia/Seoul')::date+2,'냉장고',100,100)")
+    with psycopg.connect(URL) as db:
+        db.execute("INSERT INTO app_users(username,password_hash,role) VALUES ('owner1','x','admin'),('other','x','staff')")
+        db.execute("INSERT INTO storage_locations(owner_id,name) VALUES (1,'냉장고'),(1,'1층'),(1,'2층'),(1,'3층'),(1,'야채칸'),(2,'냉장고')")
+        db.execute("INSERT INTO ingredients(owner_id,name,unit,stock,threshold) VALUES (1,'상추','g',200,0)")
+        db.execute("INSERT INTO inventory_lots(ingredient_id,owner_id,location_id,received_at,received_by,expires_on,initial_amount,remaining,request_key,request_hash) VALUES (1,1,1,now()-interval '2 days',1,(now() AT TIME ZONE 'Asia/Seoul')::date+20,100,100,gen_random_uuid(),'t'),(1,1,1,now()-interval '1 day',1,(now() AT TIME ZONE 'Asia/Seoul')::date+2,100,100,gen_random_uuid(),'t')")
+    yield
+    app.state.test_user_id=1
+    app.state.test_role='admin'
+
 def usage(amount=70,policy='FIFO',key=None):
     with TestClient(app) as c: return c.post('/api/usages',headers={'Idempotency-Key':str(key or uuid4())},json={'ingredient_id':1,'amount':amount,'policy':policy})
+
+def receive(c,ingredient_id,body,key=None):
+    return c.post(f'/api/ingredients/{ingredient_id}/receipts',headers={'Idempotency-Key':str(key or uuid4())},json=body)
+
+def as_user(user_id,role='staff'):
+    app.state.test_user_id=user_id
+    app.state.test_role=role
 
 def test_unit_change_keeps_numbers_and_preserves_history_units():
     used=usage(30,'FIFO')
@@ -55,7 +71,7 @@ def test_archived_ingredient_can_be_restored_without_losing_inventory_or_history
         assert not c.get('/api/storage/lots').json()
         archived=c.get('/api/ingredients/archived').json()
         assert archived[0]['id']==1 and archived[0]['stock']==170
-        assert c.post('/api/ingredients/1/receipts',json={'amount':1,'expires_on':'2099-01-01','location':'냉장고'}).status_code==409
+        assert receive(c,1,{'amount':1,'expires_on':'2099-01-01','location':'냉장고'}).status_code==409
         assert c.get('/api/usages').json()[0]['id']==used.json()['id']
         assert c.post('/api/ingredients/1/restore').status_code==200
         assert c.get('/api/ingredients').json()[0]['stock']==170
@@ -89,7 +105,7 @@ def test_ai_search_validates_model_response(monkeypatch):
         assert c.post('/api/search/interpret',json={'query':'다른 재료'}).status_code==503
         result.update({'ingredient_ids':[],'location':'','expiring_only':False,'intent':'HISTORY'})
         with psycopg.connect(URL) as db:
-            db.execute("INSERT INTO stock_movements(ingredient_id,lot_id,delta,reason) VALUES (1,1,10,'RECEIPT')")
+            db.execute("INSERT INTO stock_movements(ingredient_id,lot_id,delta,reason,actor_id) VALUES (1,1,10,'RECEIPT',1)")
         answer=c.post('/api/search/interpret',json={'query':'오늘 재고 변화 있었어?'}).json()
         assert answer['intent']=='HISTORY' and '상추' in answer['answer'] and '+10' in answer['answer']
         result.update({'intent':'GENERAL','answer':'FIFO는 먼저 입고한 재고를 먼저 사용하는 방식입니다.'})
@@ -124,10 +140,12 @@ def test_storage_location_configuration_and_receipt():
         assert c.post('/api/storage/locations',json={'name':'4층'}).status_code==409
         from datetime import datetime,timedelta,timezone
         expiry=(datetime.now(timezone.utc)+timedelta(days=30)).date().isoformat()
-        assert c.post('/api/ingredients/1/receipts',json={'amount':10,'expires_on':expiry,'location':'4층'}).status_code==200
+        assert receive(c,1,{'amount':10,'expires_on':expiry,'location':'4층'}).status_code==200
         assert c.delete(f"/api/storage/locations/{created.json()['id']}").status_code==409
         assert any(x['location']=='4층' for x in c.get('/api/storage').json()['lots'])
-        assert c.post('/api/ingredients/1/receipts',json={'amount':10,'expires_on':expiry,'location':'없는 위치'}).status_code==422
+        assert receive(c,1,{'amount':10,'expires_on':expiry,'location':'없는 위치'}).status_code==422
+        unused=c.post('/api/storage/locations',json={'name':'5층'}).json()
+        assert c.delete(f"/api/storage/locations/{unused['id']}").status_code==200
 
 def test_count_is_audited_idempotent_and_rejects_stale_values():
     key=str(uuid4())
@@ -178,14 +196,19 @@ def test_fifo_fefo():
         assert db.execute('select lot_id from usage_lot_allocations where usage_id=%s',(a.json()['id'],)).fetchone()[0]==1
         assert db.execute('select lot_id from usage_lot_allocations where usage_id=%s',(b.json()['id'],)).fetchone()[0]==2
 
-def test_stock_consistency_detects_mismatch_without_modifying_stock():
+def test_db_rejects_stock_that_differs_from_lot_total():
     with TestClient(app) as c:
         result=c.get('/api/reports/stock-consistency').json()
         assert result['mismatch_count']==0 and result['items'][0]['lot_total']==200
-        with psycopg.connect(URL) as db: db.execute('UPDATE ingredients SET stock=190 WHERE id=1')
-        result=c.get('/api/reports/stock-consistency').json()
-        assert result['mismatch_count']==1 and result['items'][0]['difference']==-10
-        with psycopg.connect(URL) as db: assert db.execute('SELECT stock FROM ingredients WHERE id=1').fetchone()[0]==190
+    # 총재고만 바꾸거나 로트만 바꾸면 COMMIT 시점에 지연 제약 트리거가 거부한다.
+    for sql in ('UPDATE ingredients SET stock=190 WHERE id=1','UPDATE inventory_lots SET remaining=90 WHERE id=1'):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            with psycopg.connect(URL) as db: db.execute(sql)
+    # 둘을 한 트랜잭션에서 함께 바꾸면 허용된다.
+    with psycopg.connect(URL) as db:
+        db.execute('UPDATE inventory_lots SET remaining=90 WHERE id=1')
+        db.execute('UPDATE ingredients SET stock=190 WHERE id=1')
+    with psycopg.connect(URL) as db: assert db.execute('SELECT stock FROM ingredients WHERE id=1').fetchone()[0]==190
 
 def test_account_login_and_server_role_checks(monkeypatch):
     monkeypatch.setenv('AUTH_ADMIN_CODE','test-admin-code-12345')
@@ -203,10 +226,16 @@ def test_account_login_and_server_role_checks(monkeypatch):
             assert c.post('/api/auth/login',json={'username':'staff1','password':'wrong'}).status_code==401
             staff=c.post('/api/auth/login',json={'username':'staff1','password':'strong-test-password'}).json()['token']
             admin=c.post('/api/auth/login',json={'username':'admin1','password':'strong-test-password'}).json()['token']
-            assert c.get('/api/ingredients',headers={'Authorization':'Bearer '+staff}).status_code==200
-            assert c.delete('/api/ingredients/1',headers={'Authorization':'Bearer '+staff}).status_code==403
-            assert c.put('/api/ingredients/1/unit',headers={'Authorization':'Bearer '+staff},json={'new_unit':'개','expected_unit_revision':0}).status_code==403
-            assert c.delete('/api/ingredients/1',headers={'Authorization':'Bearer '+admin}).status_code==200
+            staff_h={'Authorization':'Bearer '+staff}; admin_h={'Authorization':'Bearer '+admin}
+            # 새 계정은 빈 재고와 기본 보관 위치 4곳으로 시작하며 다른 계정의 재고(상추)는 보이지 않는다.
+            assert c.get('/api/ingredients',headers=staff_h).json()==[]
+            assert [x['name'] for x in c.get('/api/storage',headers=staff_h).json()['locations']]==['1층','2층','3층','야채칸']
+            assert c.delete('/api/ingredients/1',headers=staff_h).status_code==403
+            assert c.put('/api/ingredients/1/unit',headers=staff_h,json={'new_unit':'개','expected_unit_revision':0}).status_code==403
+            assert c.delete('/api/ingredients/1',headers=admin_h).status_code==404
+            own=c.post('/api/ingredients',headers=admin_h,json={'name':'상추','unit':'g','threshold':0})
+            assert own.status_code==201
+            assert c.delete(f"/api/ingredients/{own.json()['id']}",headers=admin_h).status_code==200
             with psycopg.connect(URL) as db:
                 stored=db.execute("SELECT password_hash FROM app_users WHERE username='staff1'").fetchone()[0]
                 assert stored.startswith('pbkdf2_sha256$') and 'strong-test-password' not in stored
@@ -229,10 +258,11 @@ def test_invalid_api_inputs_are_rejected_without_changes():
     from datetime import date,timedelta
     future=(date.today()+timedelta(days=10)).isoformat()
     with TestClient(app) as c:
-        assert c.post('/api/ingredients/1/receipts',json={'amount':-5,'expires_on':future,'location':'냉장고'}).status_code==422
-        assert c.post('/api/ingredients/1/receipts',json={'amount':10,'expires_on':'2000-01-01','location':'냉장고'}).status_code==422
-        assert c.post('/api/ingredients/1/receipts',json={'amount':10,'expires_on':future,'location':'없는위치'}).status_code==422
-        assert c.post('/api/ingredients/999/receipts',json={'amount':10,'expires_on':future,'location':'냉장고'}).status_code==404
+        assert receive(c,1,{'amount':-5,'expires_on':future,'location':'냉장고'}).status_code==422
+        assert receive(c,1,{'amount':10,'expires_on':'2000-01-01','location':'냉장고'}).status_code==422
+        assert receive(c,1,{'amount':10,'expires_on':future,'location':'없는위치'}).status_code==422
+        assert receive(c,999,{'amount':10,'expires_on':future,'location':'냉장고'}).status_code==404
+        assert c.post('/api/ingredients/1/receipts',json={'amount':10,'expires_on':future,'location':'냉장고'}).status_code==422
         assert c.post('/api/ingredients',json={'name':'상추','unit':'g','threshold':0}).status_code==409
         assert c.post('/api/ingredients',json={'name':'   ','unit':'g','threshold':0}).status_code==422
     assert usage(0).status_code==422
@@ -244,13 +274,20 @@ def test_invalid_api_inputs_are_rejected_without_changes():
         assert db.execute('SELECT count(*) FROM stock_movements').fetchone()[0]==0
 
 def test_db_constraints_reject_invalid_rows():
+    lot="INSERT INTO inventory_lots(ingredient_id,owner_id,location_id,received_by,expires_on,initial_amount,remaining,request_key,request_hash) VALUES "
     cases=[
-        (psycopg.errors.CheckViolation,"INSERT INTO inventory_lots(ingredient_id,expires_on,location,initial_amount,remaining) VALUES (1,current_date+5,'냉장고',-1,0)"),
+        (psycopg.errors.CheckViolation,lot+"(1,1,1,1,current_date+5,-1,0,gen_random_uuid(),'x')"),
         (psycopg.errors.CheckViolation,"UPDATE inventory_lots SET remaining=initial_amount+1 WHERE id=1"),
         (psycopg.errors.CheckViolation,"UPDATE ingredients SET stock=-1 WHERE id=1"),
-        (psycopg.errors.CheckViolation,"INSERT INTO stock_usages(ingredient_id,amount,policy,request_key,request_hash) VALUES (1,10,'LIFO',gen_random_uuid(),'x')"),
-        (psycopg.errors.ForeignKeyViolation,"INSERT INTO inventory_lots(ingredient_id,expires_on,location,initial_amount,remaining) VALUES (999,current_date+5,'냉장고',10,10)"),
-        (psycopg.errors.UniqueViolation,"INSERT INTO ingredients(name,unit) VALUES ('상추','g')"),
+        (psycopg.errors.CheckViolation,"INSERT INTO stock_usages(ingredient_id,amount,policy,request_key,request_hash,used_by) VALUES (1,10,'LIFO',gen_random_uuid(),'x',1)"),
+        (psycopg.errors.NotNullViolation,"INSERT INTO stock_usages(ingredient_id,amount,policy,request_key,request_hash) VALUES (1,10,'FIFO',gen_random_uuid(),'x')"),
+        (psycopg.errors.CheckViolation,"INSERT INTO stock_movements(ingredient_id,delta,reason) VALUES (1,10,'RECEIPT')"),
+        (psycopg.errors.ForeignKeyViolation,lot+"(999,1,1,1,current_date+5,10,10,gen_random_uuid(),'x')"),
+        # 다른 사용자(2)의 보관 위치(6)나 등록되지 않은 위치(999)는 참조할 수 없다.
+        (psycopg.errors.ForeignKeyViolation,lot+"(1,1,6,1,current_date+5,10,10,gen_random_uuid(),'x')"),
+        (psycopg.errors.ForeignKeyViolation,lot+"(1,1,999,1,current_date+5,10,10,gen_random_uuid(),'x')"),
+        (psycopg.errors.UniqueViolation,"INSERT INTO ingredients(owner_id,name,unit) VALUES (1,'상추','g')"),
+        (psycopg.errors.UniqueViolation,lot+"(1,1,1,1,current_date+5,10,10,(SELECT request_key FROM inventory_lots WHERE id=1),'x')"),
     ]
     for error,sql in cases:
         with psycopg.connect(URL) as db:
@@ -275,68 +312,6 @@ def test_retry_and_error_rollback():
     with pytest.raises(psycopg.Error): usage(5)
     with psycopg.connect(URL) as db: assert db.execute('select stock from ingredients where id=1').fetchone()[0]==190
 
-def make_slot(capacity=1, days=1):
-    from datetime import datetime,timedelta,timezone
-    start=datetime.now(timezone.utc)+timedelta(days=days)
-    with TestClient(app) as c:
-        r=c.post('/api/slots',json={'starts_at':start.isoformat(),'ends_at':(start+timedelta(hours=1)).isoformat(),'capacity':capacity})
-        assert r.status_code==201
-        return r.json()['id']
-
-def reserve(slot,amount=50,policy='FEFO',key=None):
-    with TestClient(app) as c:
-        return c.post('/api/reservations',headers={'Idempotency-Key':str(key or uuid4())},json={'slot_id':slot,'ingredient_id':1,'amount':amount,'policy':policy})
-
-def test_slot_capacity_concurrent_and_cancel():
-    slot=make_slot()
-    with ThreadPoolExecutor(max_workers=2) as pool: results=list(pool.map(lambda _:reserve(slot),range(2)))
-    assert sorted(x.status_code for x in results)==[201,409]
-    result=next(x for x in results if x.status_code==201)
-    with TestClient(app) as c:
-        assert c.post(f"/api/reservations/{result.json()['id']}/cancel").status_code==200
-        assert c.post(f"/api/reservations/{result.json()['id']}/cancel").status_code==409
-    with psycopg.connect(URL) as db:
-        assert db.execute('SELECT reserved FROM pickup_slots WHERE id=%s',(slot,)).fetchone()[0]==0
-        assert db.execute('SELECT stock FROM ingredients WHERE id=1').fetchone()[0]==200
-    assert reserve(slot).status_code==201
-
-def test_reservation_expiry_at_pickup_and_idempotency():
-    slot=make_slot(capacity=3,days=4)
-    key=uuid4(); first=reserve(slot,50,'FEFO',key)
-    assert first.status_code==201 and reserve(slot,50,'FEFO',key).json()['id']==first.json()['id']
-    assert reserve(slot,51,'FEFO',key).status_code==409
-    with psycopg.connect(URL) as db:
-        lot=db.execute('SELECT lot_id FROM reservation_lot_allocations WHERE reservation_id=%s',(first.json()['id'],)).fetchone()[0]
-        assert lot==1
-    assert reserve(slot,60).status_code==409
-    with psycopg.connect(URL) as db: assert db.execute('SELECT reserved FROM pickup_slots WHERE id=%s',(slot,)).fetchone()[0]==1
-
-def test_reservation_rollback_and_slot_limit_edit():
-    slot=make_slot(2)
-    assert reserve(slot).status_code==201
-    with TestClient(app) as c:
-        assert c.put(f'/api/slots/{slot}',json={'capacity':0}).status_code==422
-        assert c.put(f'/api/slots/{slot}',json={'capacity':1}).status_code==200
-        assert c.put(f'/api/slots/{slot}',json={'capacity':2}).status_code==200
-    with psycopg.connect(URL) as db:
-        db.execute("CREATE FUNCTION fail_reserve() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.reason='RESERVE' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$")
-        db.execute('CREATE TRIGGER fail_reserve BEFORE INSERT ON stock_movements FOR EACH ROW EXECUTE FUNCTION fail_reserve()')
-    with pytest.raises(psycopg.Error): reserve(slot)
-    with psycopg.connect(URL) as db:
-        assert db.execute('SELECT reserved FROM pickup_slots WHERE id=%s',(slot,)).fetchone()[0]==1
-        assert db.execute('SELECT stock FROM ingredients WHERE id=1').fetchone()[0]==150
-        assert db.execute('SELECT count(*) FROM reservations').fetchone()[0]==1
-
-def test_cancelling_expired_lot_discards_and_frees_slot():
-    slot=make_slot(); result=reserve(slot,50,'FIFO'); assert result.status_code==201
-    with psycopg.connect(URL) as db:
-        db.execute("UPDATE inventory_lots SET expires_on=(now() AT TIME ZONE 'Asia/Seoul')::date-1 WHERE id=1")
-    with TestClient(app) as c: assert c.post(f"/api/reservations/{result.json()['id']}/cancel").status_code==200
-    with psycopg.connect(URL) as db:
-        assert db.execute('SELECT reserved FROM pickup_slots WHERE id=%s',(slot,)).fetchone()[0]==0
-        assert db.execute('SELECT stock FROM ingredients WHERE id=1').fetchone()[0]==150
-        assert db.execute("SELECT count(*) FROM stock_movements WHERE reason='DISPOSE' AND reservation_id=%s",(result.json()['id'],)).fetchone()[0]==1
-
 def test_cancel_usage_discards_expired_allocation_only():
     result=usage(150,'FIFO'); assert result.status_code==201
     with psycopg.connect(URL) as db:
@@ -350,25 +325,82 @@ def test_cancel_usage_discards_expired_allocation_only():
         assert db.execute('SELECT remaining FROM inventory_lots WHERE id=2').fetchone()[0]==100
         assert db.execute("SELECT delta FROM stock_movements WHERE reason='DISPOSE' AND usage_id=%s",(result.json()['id'],)).fetchone()[0]==-100
 
-def test_alert_lots_and_slot_details():
+def test_alert_lots():
     with psycopg.connect(URL) as db:
         db.execute("UPDATE inventory_lots SET expires_on=(now() AT TIME ZONE 'Asia/Seoul')::date WHERE id=1")
     with TestClient(app) as c:
         alerts=c.get('/api/alerts').json()
-        assert [(a['lot_id'],a['urgency']) for a in alerts]==[(1,'TODAY'),(2,'SOON')]
-    slot=make_slot(); result=reserve(slot,50); assert result.status_code==201
-    with TestClient(app) as c:
-        entries=c.get(f'/api/slots/{slot}/reservations').json()
-        assert len(entries)==1 and entries[0]['name']=='상추' and float(entries[0]['amount'])==50
-        assert c.post(f"/api/reservations/{result.json()['id']}/cancel").status_code==200
-        assert c.get(f'/api/slots/{slot}/reservations').json()==[]
+        assert [(a['lot_id'],a['urgency'],a['location']) for a in alerts]==[(1,'TODAY','냉장고'),(2,'SOON','냉장고')]
 
-def test_slots_do_not_overlap_and_capacity_cannot_drop_below_reservations():
-    from datetime import datetime,timedelta,timezone
-    slot=make_slot(2)
-    assert reserve(slot).status_code==201 and reserve(slot).status_code==201
+def test_inventory_is_separated_per_user():
     with TestClient(app) as c:
-        assert c.put(f'/api/slots/{slot}',json={'capacity':1}).status_code==409
-        start=datetime.now(timezone.utc)+timedelta(days=1,minutes=30)
-        r=c.post('/api/slots',json={'starts_at':start.isoformat(),'ends_at':(start+timedelta(hours=1)).isoformat(),'capacity':3})
-        assert r.status_code==409
+        as_user(2)
+        # 사용자 2에게는 사용자 1의 상추가 보이지 않고, 조회·출고·실사·취소도 할 수 없다.
+        assert c.get('/api/ingredients').json()==[]
+        assert c.get('/api/storage/lots').json()==[] and c.get('/api/alerts').json()==[]
+        assert c.get('/api/ingredients/1/lots').json()==[]
+        assert c.get('/api/ingredients/1/movements').json()==[]
+        assert c.post('/api/usages',headers={'Idempotency-Key':str(uuid4())},json={'ingredient_id':1,'amount':10}).status_code==404
+        assert c.post('/api/lots/1/count',headers={'Idempotency-Key':str(uuid4())},json={'expected_remaining':100,'actual_remaining':90,'reason':'x'}).status_code==404
+        assert receive(c,1,{'amount':10,'expires_on':'2099-01-01','location':'냉장고'}).status_code==404
+        # 같은 이름의 재료를 따로 등록해 자기 재고로 관리한다.
+        mine=c.post('/api/ingredients',json={'name':'상추','unit':'g','threshold':0})
+        assert mine.status_code==201
+        assert receive(c,mine.json()['id'],{'amount':30,'expires_on':'2099-01-01','location':'냉장고'}).status_code==200
+        assert [(x['name'],x['stock']) for x in c.get('/api/ingredients').json()]==[('상추',30)]
+        assert c.get('/api/reports/stock-consistency').json()['mismatch_count']==0
+        as_user(1,'admin')
+        used=usage(10); assert used.status_code==201
+        as_user(2)
+        assert c.post(f"/api/usages/{used.json()['id']}/cancel").status_code==404
+        assert c.get('/api/usages').json()==[]
+        as_user(1,'admin')
+        assert [(x['name'],x['stock']) for x in c.get('/api/ingredients').json()]==[('상추',190)]
+
+def test_receipt_is_idempotent():
+    key=uuid4(); body={'amount':50,'expires_on':'2099-01-01','location':'냉장고'}
+    with TestClient(app) as c:
+        first=receive(c,1,body,key)
+        assert first.status_code==200 and first.json()['stock']==250 and not first.json()['replayed']
+        again=receive(c,1,body,key)
+        assert again.json()['lot_id']==first.json()['lot_id'] and again.json()['replayed']
+        assert receive(c,1,{**body,'amount':60},key).status_code==409
+        as_user(2)
+        assert receive(c,1,body,key).status_code==409
+    with psycopg.connect(URL) as db:
+        assert db.execute('SELECT stock FROM ingredients WHERE id=1').fetchone()[0]==250
+        assert db.execute("SELECT count(*) FROM stock_movements WHERE reason='RECEIPT'").fetchone()[0]==1
+
+def test_simultaneous_same_receipt_is_saved_once():
+    key=uuid4(); body={'amount':50,'expires_on':'2099-01-01','location':'냉장고'}
+    def send(_):
+        with TestClient(app) as c: return receive(c,1,body,key)
+    with ThreadPoolExecutor(max_workers=4) as pool: results=list(pool.map(send,range(4)))
+    assert all(r.status_code==200 for r in results) and len({r.json()['lot_id'] for r in results})==1
+    with psycopg.connect(URL) as db: assert db.execute('SELECT count(*) FROM inventory_lots').fetchone()[0]==3
+
+def test_usage_and_count_record_who_processed_them():
+    used=usage(20); assert used.status_code==201
+    with TestClient(app) as c:
+        assert c.post('/api/lots/2/count',headers={'Idempotency-Key':str(uuid4())},json={'expected_remaining':100,'actual_remaining':95,'reason':'파손'}).status_code==201
+        assert c.post(f"/api/usages/{used.json()['id']}/cancel").status_code==200
+        history=c.get('/api/usages').json()[0]
+        assert history['used_by_name']=='owner1' and history['cancelled_by_name']=='owner1'
+        assert c.get('/api/adjustments').json()[0]['adjusted_by_name']=='owner1'
+        lots=c.get('/api/ingredients/1/lots').json()
+        assert lots[0]['received_by_name']=='owner1' and lots[0]['location']=='냉장고'
+    with psycopg.connect(URL) as db:
+        assert db.execute("SELECT count(*) FROM stock_movements WHERE actor_id IS NULL AND reason<>'DISPOSE'").fetchone()[0]==0
+
+def test_ingredient_analysis_cte_report():
+    assert usage(30).status_code==201
+    with psycopg.connect(URL) as db:
+        db.execute("INSERT INTO stock_movements(ingredient_id,lot_id,delta,reason,actor_id) VALUES (1,1,200,'RECEIPT',1)")
+    with TestClient(app) as c:
+        rows=c.get('/api/reports/ingredient-analysis?days=30').json()
+        assert len(rows)==1 and rows[0]['name']=='상추'
+        assert float(rows[0]['used'])==30 and float(rows[0]['received'])==200
+        assert float(rows[0]['avg_daily_use'])==1 and float(rows[0]['days_left'])==170
+        as_user(2)
+        assert c.get('/api/reports/ingredient-analysis').json()==[]
+
